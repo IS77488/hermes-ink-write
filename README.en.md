@@ -15,7 +15,7 @@ Repo: `hermes-ink-write` · plugin id: `ink` · license: MIT
 > They are not "needs polish", they are "not built": their skill packs sit untouched in `skills/_reserved/`,
 > unregistered and with no UI. Extend them yourself or send a PR.
 
-![Workbench: brand bar · file tree · editor showing a review report](assets/screenshot-workbench.png)
+![Workbench: brand bar · file tree · editor · chat panel](assets/screenshot-workbench.png)
 
 Ported from [zenstory-ai/oh-story-dsh](https://github.com/zenstory-ai/oh-story-dsh) (MIT, skill packs at `b920a75afe`),
 keeping its novel workbench layout and skill pack, plus a continuity ledger, review, pacing, style fingerprint,
