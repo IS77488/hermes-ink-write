@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 安全漏洞（私密）
+    url: https://github.com/IS77488/hermes-ink-write/security/advisories/new
+    about: 不要用公开 issue 报告可利用的漏洞

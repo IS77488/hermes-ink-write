@@ -1,0 +1,143 @@
+# Ink · Long-form novel writing desk
+
+[简体中文](README.md) · **English**
+
+A **long-form novel** writing plugin for the [Hermes Agent](https://github.com/NousResearch/hermes-agent) desktop app:
+file tree + Markdown editor + chat with Hermes, with every chapter's state settlement written to an auditable ledger
+instead of being carried in context.
+
+Repo: `hermes-ink-write` · plugin id: `ink` · license: MIT
+
+> **What is actually implemented: long-form novels only.**
+> Upstream oh-story-dsh has four workbenches. Only the novel one is finished here; short-drama,
+> interactive-game and video-recap are **not implemented** — the code and docs only leave room for them
+> (see [Reserved slots](#reserved-slots-the-other-three-workbenches)).
+> They are not "needs polish", they are "not built": their skill packs sit untouched in `skills/_reserved/`,
+> unregistered and with no UI. Extend them yourself or send a PR.
+
+![Workbench: brand bar · file tree · editor showing a review report](assets/screenshot-workbench.png)
+
+Ported from [zenstory-ai/oh-story-dsh](https://github.com/zenstory-ai/oh-story-dsh) (MIT, skill packs at `b920a75afe`),
+keeping its novel workbench layout and skill pack, plus a continuity ledger, review, pacing, style fingerprint,
+volume summaries, version history and cost stats.
+
+## Implemented (novel)
+
+| Feature | What it does |
+|---|---|
+| File tree | Organised as `outline / chapters / settings / tracking / material`; `AGENTS.md` and `tracking/*.json` are hidden (humans read the `.md` projections) |
+| Editor | Preview / source panes, word count, archives the previous version to `chapters/.versions/` on save |
+| Version history | List versions, line-level diff, one-click restore (the current version is archived again first) |
+| Continuity ledger | Four tables — facts / foreshadows / possessions / promises — with state machines (`planted→resolved`, `held→lost`, `open→fulfilled`) |
+| Review | Chapter text + ledger + this chapter's outline + recap → one model call producing `observations` (each with a quoted source line) plus outline deviation; grouped by continuity / character / style / pacing, reports problems without a pass/fail verdict |
+| Pacing | Seven scores (tension / emotion / information density / pace / mood / cliffhanger) and four pure-rule warnings (flat valley, climax overload, monotone mood, missing hook) |
+| Style | Extracts a style fingerprint and per-character voice samples for later chapters |
+| Volume summary | Builds a volume-level recap from chapter summaries, inserted at the top of `recap.md` |
+| Idea bank | Idea pool with used / dropped / placed-in-chapter markers |
+| Cost | Reads `state.db` per session and totals calls and tokens |
+| Aux model | Review / pacing / style / volume can each pick their own provider and model (direct provider call, bypassing the gateway) |
+| One session per book | Created when a book is first selected, titled `写作台·<book>`; switching books switches context |
+
+## Install
+
+```bash
+git clone https://github.com/IS77488/hermes-ink-write.git "$HOME/.hermes/plugins/ink"
+# Windows: %LOCALAPPDATA%\hermes\plugins\ink
+
+hermes plugins enable ink
+hermes gateway run --replace        # route changes only mount after a gateway restart
+```
+
+The desktop sidebar then shows 「写作台」. Requires Hermes >= 0.23.6.
+
+## Data
+
+Workspaces live in `~/Documents/ink-workspaces/`, one directory per book:
+
+```
+ink-workspaces/novel/my-book/
+├── AGENTS.md          writing conventions (auto-generated, editable)
+├── outline/ chapters/ settings/ material/
+└── tracking/
+    ├── continuity.json   four-table ledger (authoritative, append-only)
+    ├── chapter-summaries.json
+    ├── review.json  pacing.json  style.json  ideas.json  volume-summary.json
+    └── *.md              Markdown projections of the above (for humans)
+```
+
+Rule: **JSON is authoritative, Markdown is a projection.** The agent never edits JSON by hand; it writes through
+the `ink_workspace` tool's `track` / `summary` / `idea` actions.
+
+## Tool and commands
+
+- Tool `ink_workspace`: `list` `read` `write` `search` `replace` `track` `summary` `idea`
+- Command `/story`
+- 14 skills under the `ink:*` namespace (`ink:story-long-write`, `ink:story-review`, `ink:story-deslop`, ...)
+
+## Configuration
+
+Aux models are read from the `providers` section of `~/.hermes/config.yaml` (`base_url` / `model` / `key_env` / `api_key`).
+API keys are only read server-side and never sent to the page. With no aux model selected, the gateway default is used.
+
+## Security boundaries
+
+What it does and does not do:
+
+| Behaviour | Detail |
+|---|---|
+| Loopback only | The panel API is mounted under the Hermes gateway at `/api/plugins/ink/*`; the gateway listens on `127.0.0.1` by default and requires a signed-in session |
+| File scope | Workspaces are fixed to `~/Documents/ink-workspaces/`; `_safe()` resolves the path and checks parents, returning 400 on escape |
+| Directory browse | `/browse` (used by material import) starts at `~/Documents` and falls back to it when `relative_to(home)` fails — it cannot leave the home directory |
+| Hooks | Registers `pre_llm_call` / `post_tool_call`: the first only injects workspace context, the second only refreshes the ledger after a write. Neither alters model output nor blocks tools |
+| Model calls | Chat and aux models are issued **server-side**; API keys come from `config.yaml` and never reach the page. Aux models only call the `base_url` you configured |
+| Manuscript destination | Sent only to the model API you configured; the plugin itself uploads nothing |
+
+## Reserved slots: the other three workbenches
+
+Upstream has four workbenches; this plugin **implements only the novel one**. The other three keep their
+integration points — nothing was scrubbed or hidden. Change the four places below, or send a PR.
+
+| Workbench | Skill pack | Status |
+|---|---|---|
+| Novel | `skills/oh-story/` (14) | ✅ **implemented and registered** |
+| Short drama | `skills/_reserved/short-drama/` (12) | ⬜ reserved: pack present, unregistered, no UI |
+| Interactive game | `skills/_reserved/novel-to-game/` (5) | ⬜ reserved: pack present, unregistered, no UI |
+| Video recap | `skills/_reserved/video-recap/` (2) | ⬜ reserved: pack present, unregistered, no UI |
+
+The three reserved packs sit as-is in `skills/_reserved/`; `_register_skills()` only walks `PACKS`
+(currently `oh-story` alone), so they never appear in the `ink:*` skill list and have no command or UI.
+
+Four places to wire one up:
+
+1. **Skill pack**: move `skills/_reserved/<pack>/` to `skills/<pack>/` (or take the latest from upstream).
+   `_register_skills()` then registers each as `ink:<skill>` automatically.
+2. **`__init__.py`**: add `<pack>: "<label>"` to `PACKS`, add `<pack>` to `WORKSPACES`, and call
+   `ctx.register_command("<command>", _command_handler("<pack>"))`.
+3. **`dashboard/plugin_api.py`**: add `<pack>` to `WORKSPACES` (tree, read/write and import all follow that enum).
+4. **`desktop/plugin.js`**: add a workbench tab. Today the brand bar has three columns; switching workbench is
+   just re-fetching `/tree` with a different `workspace` argument — the `WORKBENCHES` constant is still there.
+
+Cost note: the short-drama pack ships its own dashboard server (`scripts/dashboard_server.py`) and an infinite
+canvas, so it is not plain Markdown and is more expensive to wire up than the other two.
+
+**Contributions welcome.** Please bring your own implementation rather than copying upstream files wholesale —
+see the license section below.
+
+## License
+
+MIT, see [LICENSE](LICENSE). The original workbench design and novel skill pack come from
+[zenstory-ai/oh-story-dsh](https://github.com/zenstory-ai/oh-story-dsh) (MIT, `b920a75afe`); copyright belongs to its authors.
+
+### Design references (no code included)
+
+Several design choices in the state layer, review and pacing were informed by two projects.
+**Only ideas were borrowed; no code was copied.**
+
+| Project | License | What was borrowed |
+|---|---|---|
+| [Narcooo/inkos](https://github.com/Narcooo/inkos) | AGPL-3.0 | Settle state after each chapter; review emits observations without a pass/fail verdict; token estimation approach |
+| [redmaplewww/novel-ai-agent](https://github.com/redmaplewww/novel-ai-agent) | no LICENSE | Counter-example: it overwrites several JSON state files wholesale, so this plugin uses append-only + state transitions; the "constraints vs. description" idea for the injected context |
+
+inkos is AGPL-3.0 and novel-ai-agent declares no license, so neither permits taking code. This project is an
+independent implementation and contains none of their source. **Contributions carrying AGPL or unlicensed code are
+not accepted** — discuss the licensing approach first if you need one.

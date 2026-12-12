@@ -1,0 +1,41 @@
+name: 功能建议
+description: 新功能，或接入另外三个工作区
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        范围提醒：本插件目前**只做长篇小说**。短剧 / 互动游戏 / 视频解说属于「预留窗口」，
+        接入方式见 README，欢迎直接提 PR。
+  - type: textarea
+    id: problem
+    attributes:
+      label: 你想解决什么
+      description: 描述场景，不要只写「加个 XX 功能」
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: 你设想的做法
+    validations:
+      required: false
+  - type: dropdown
+    id: scope
+    attributes:
+      label: 属于哪块
+      options:
+        - 小说工作台（现有范围）
+        - 短剧工作区（预留，未实现）
+        - 互动游戏工作区（预留，未实现）
+        - 视频解说工作区（预留，未实现）
+        - 文档 / 构建 / 其他
+    validations:
+      required: true
+  - type: checkboxes
+    id: license
+    attributes:
+      label: 许可
+      options:
+        - label: 我提交的内容可以按 MIT 发布，且不含 AGPL 或无许可证项目的代码
+          required: true

@@ -2,6 +2,15 @@
 
 ## 0.8.0 — 2026-12-12
 
+### 首次公开发布
+- 仓库 `hermes-ink-write`，MIT。历史整理为按目录拆分的 10 个提交。
+- **英文版 README**（`README.en.md`），中英顶部互相切换。
+- 补齐仓库结构：`SECURITY.md`（私密漏洞通道 + 设计边界）、
+  Issue 模板（bug / 功能建议 / config.yml）、`PULL_REQUEST_TEMPLATE.md`。
+
+
+## 0.8.0 — 2026-12-12
+
 ### 收敛为「只做小说」
 - 三个非小说技能包移到 `skills/_reserved/`：不再注册（`PACKS` 只认 `oh-story`）、无命令、无界面，
   但原样保留，作为后面三个工作区的预留材料。注册技能 33 → 14。

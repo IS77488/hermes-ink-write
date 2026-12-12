@@ -1,5 +1,7 @@
 # Ink · 长篇小说写作台
 
+**简体中文** · [English](README.en.md)
+
 给 [Hermes Agent](https://github.com/NousResearch/hermes-agent) 桌面端用的**长篇小说**写作插件：文件树 + Markdown 编辑器 + 直接对话 Hermes，把「写完一章之后的状态结算」做成可追溯的账本，而不是靠上下文记忆。
 
 仓库：`hermes-ink-write`　·　插件 id：`ink`　·　许可：MIT
