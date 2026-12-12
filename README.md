@@ -14,7 +14,7 @@
 
 ![工作台：品牌条 · 文件树 · 编辑器 · 右侧对话栏](assets/screenshot-workbench.png)
 
-移植自 [上游项目](https://github.com/zenstory-ai/oh-story-dsh)（MIT，技能包取自 `b920a75afe`），保留其小说工作台的布局与技能包，另加连续性账本、审校、节奏、文风、卷摘要、版本历史与成本统计。
+脱胎于 [上游项目](https://github.com/zenstory-ai/oh-story-dsh)（MIT，技能包取自 `b920a75afe`），沿用其小说工作台的布局与技能包，现已发展为独立项目：在连续性账本、审校、节奏、文风、卷摘要、版本历史与成本统计之外，另有大量扩充。
 
 ## 已实现（小说）
 

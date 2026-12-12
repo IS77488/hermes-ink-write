@@ -17,9 +17,10 @@ Repo: `hermes-ink-write` · plugin id: `ink` · license: MIT
 
 ![Workbench: brand bar · file tree · editor · chat panel](assets/screenshot-workbench.png)
 
-Ported from [the upstream project](https://github.com/zenstory-ai/oh-story-dsh) (MIT, skill packs at `b920a75afe`),
-keeping its novel workbench layout and skill pack, plus a continuity ledger, review, pacing, style fingerprint,
-volume summaries, version history and cost stats.
+Started from [the upstream project](https://github.com/zenstory-ai/oh-story-dsh) (MIT, skill packs at `b920a75afe`),
+keeping its novel workbench layout and skill pack. It has since grown into a project of its own: on top of the
+continuity ledger, review, pacing, style fingerprint, volume summaries, version history and cost stats, much more
+has been added.
 
 ## Implemented (novel)
 
