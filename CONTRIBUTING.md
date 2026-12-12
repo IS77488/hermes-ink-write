@@ -1,0 +1,78 @@
+# 参与贡献
+
+## 这个项目做什么
+
+Hermes Agent 桌面端的**长篇小说**写作插件。范围是明确的：
+
+- ✅ 小说工作区：文件树、编辑器、版本历史、连续性账本、审校、节奏、文风、卷摘要、灵感、成本
+- ⬜ 短剧 / 互动游戏 / 视频解说：**未实现**。技能包原样放在 `skills/_reserved/`，
+  接入方式见 README「预留窗口」一节，欢迎把它做出来
+
+不要在没有讨论的情况下改动范围（比如把小说工作台改成通用写作台）。
+
+## 本地跑起来
+
+```bash
+git clone https://github.com/IS77488/hermes-ink-write.git "$HOME/.hermes/plugins/ink"
+hermes plugins enable ink
+hermes gateway run --replace          # 改了 dashboard 路由必须重启网关
+```
+
+桌面端侧栏出现「写作台」。改 `desktop/plugin.js` 后刷新窗口即可看到效果；
+改 `dashboard/plugin_api.py` 或 `__init__.py` 必须重启网关。
+
+## 提交前必须跑
+
+```bash
+python tests/selftest.py     # 15 项契约检查，不依赖 pytest
+python -m pytest tests -q    # 同上 + pytest 版
+node --check desktop/plugin.js   # 需要先复制成 .mjs，见 CI 脚本
+```
+
+CI 会在 Ubuntu 与 Windows、Python 3.11 / 3.13 上跑同样的检查。PR 红了不会合并。
+
+## 代码约定
+
+- **桌面插件不能用 JSX 语法**：宿主只解析 `@hermes/plugin-sdk`、`react`、`react/jsx-runtime`，
+  必须用 `jsx()` / `jsxs()`。样式写进 `desktop/workbench.css` 或插件内的样式串。
+- **工具处理器永不抛异常**：`ink_workspace` 一律返回 JSON 字符串，错误也包成 `{"error": ...}`。
+- **状态 JSON 只追加与流转，不整体覆写**：用户在编辑器里同时改 `.md` 时，整体覆写会静默吃掉他的改动。
+- **`.md` 是投影，`.json` 是权威**：改展示逻辑请改 `oh_state.py` 里的 `render_*` 函数，
+  不要在 API 层拼字符串。
+- 路径一律走 `_safe()` / `_book_rel()`，不要自己 `Path` 拼接，越界要 400 而不是静默失败。
+
+## 许可规则（硬性）
+
+本项目是 MIT。**不接受**以下来源的代码：
+
+| 来源 | 原因 |
+|---|---|
+| AGPL-3.0 项目（如 `Narcooo/inkos`） | 传染性 copyleft，会让整个插件必须改成 AGPL |
+| 无 LICENSE 的项目（如 `redmaplewww/novel-ai-agent`） | 默认保留所有权利，等于不能复制 |
+
+可以借鉴**思路**，但请自己写实现，并在 PR 描述里说明参考了哪个项目的哪个做法。
+需要引入上游 oh-story-dsh 的文件时，请保持其 MIT 声明并注明来源与提交哈希。
+
+## PR 检查清单
+
+- [ ] 只改与标题相关的东西，没有夹带格式化或重命名
+- [ ] `python tests/selftest.py` 通过
+- [ ] 新增行为补了对应检查（selftest 或 pytest）
+- [ ] 改了用户可见的行为，同步更新 `README.md` / `CHANGELOG.md`
+- [ ] 没有提交密钥、个人路径、`.env`、`__pycache__`
+- [ ] 提交信息用中文或英文都行，但要说清「改了什么、为什么」
+
+## 提交信息
+
+参考现有历史：
+
+```
+feat: 审校展示重做
+fix: AGENTS.md 标记与模板不一致导致重复追加
+docs: 明确只有小说是实现的
+```
+
+## 安全问题
+
+不要在 issue 里贴可利用的细节。发邮件给仓库 owner，或先用 GitHub 的
+「Report a vulnerability」私密通道。
