@@ -120,6 +120,8 @@ API key 只在服务端读取，不下发到页面。未选择辅助模型时回
 
 MIT，见 [LICENSE](LICENSE)。工作台原始设计与小说技能包来自 [zenstory-ai/oh-story-dsh](https://github.com/zenstory-ai/oh-story-dsh)（MIT，`b920a75afe`），版权归其作者。
 
+来源与清洁室记录见 [`docs/provenance.md`](docs/provenance.md)。
+
 ### 设计参考（未包含其代码）
 
 状态层、审校与节奏的若干设计取向来自两个项目，**只借鉴思路，没有复制代码**：

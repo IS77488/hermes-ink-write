@@ -19,6 +19,8 @@
 - [ ] 用户可见的行为变化已同步到 `README.md` / `README.en.md` / `CHANGELOG.md`
 - [ ] 不含密钥、个人路径、`.env`、`__pycache__`
 - [ ] **不含 AGPL 或无 LICENSE 项目的代码**（只可借鉴思路）
+- [ ] 每个提交都带 `Signed-off-by`（`git commit -s`）
+- [ ] 如新增来源，已在 `docs/provenance.md` 登记
 - [ ] 如引入上游 oh-story-dsh 的文件，已注明来源与提交哈希
 
 ## 截图（UI 改动必填）

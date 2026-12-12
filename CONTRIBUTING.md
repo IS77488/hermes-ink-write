@@ -53,6 +53,31 @@ CI 会在 Ubuntu 与 Windows、Python 3.11 / 3.13 上跑同样的检查。PR 红
 可以借鉴**思路**，但请自己写实现，并在 PR 描述里说明参考了哪个项目的哪个做法。
 需要引入上游 oh-story-dsh 的文件时，请保持其 MIT 声明并注明来源与提交哈希。
 
+## 提交必须带 DCO 签名
+
+每个提交都要有 `Signed-off-by`，它等于你声明「这段代码是我写的，或我有权按 MIT 提交」：
+
+```bash
+git commit -s -m "feat: ..."
+```
+
+CI 的 `dco` job 会逐个检查，缺签名的 PR 直接红。忘记签名可以补：
+
+```bash
+git commit --amend -s --no-edit     # 单个提交
+git rebase --signoff HEAD~3         # 最近 3 个
+```
+
+## 来源与清洁室
+
+`docs/provenance.md` 记录了每个文件从哪来。引入任何上游文件时：
+
+- 写清**仓库 + 提交哈希 + 许可**，并在 `docs/provenance.md` 的表格里加一行
+- 只借鉴思路时也登记：哪个概念、参考了哪个项目、在本仓库哪实现
+
+CI 的 `license-guard` job 会在源码出现 `GNU Affero` / `AGPL-3` / `SPDX-License-Identifier: AGPL`
+时失败。这挡的是「不小心把 AGPL 代码贴进来」，不是法律意见。
+
 ## PR 检查清单
 
 - [ ] 只改与标题相关的东西，没有夹带格式化或重命名

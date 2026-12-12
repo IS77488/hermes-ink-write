@@ -128,6 +128,8 @@ see the license section below.
 MIT, see [LICENSE](LICENSE). The original workbench design and novel skill pack come from
 [zenstory-ai/oh-story-dsh](https://github.com/zenstory-ai/oh-story-dsh) (MIT, `b920a75afe`); copyright belongs to its authors.
 
+See [`docs/provenance.md`](docs/provenance.md) for the file-by-file provenance record.
+
 ### Design references (no code included)
 
 Several design choices in the state layer, review and pacing were informed by two projects.

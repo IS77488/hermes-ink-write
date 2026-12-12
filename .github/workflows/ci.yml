@@ -59,3 +59,39 @@ jobs:
       - name: 工作台 CSS 存在且非空
         shell: bash
         run: test -s desktop/workbench.css && echo "workbench.css OK"
+
+  license-guard:
+    name: 许可守卫
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: 源码里不得出现 AGPL 标记
+        run: |
+          set -e
+          hits=$(git ls-files '*.py' '*.js' '*.mjs' '*.ts' '*.css' | xargs -r grep -lE 'GNU Affero|AGPL-3|SPDX-License-Identifier: AGPL' 2>/dev/null || true)
+          if [ -n "$hits" ]; then
+            echo "::error::发现 AGPL 标记，本仓库为 MIT，不接受 AGPL 代码："
+            echo "$hits"
+            exit 1
+          fi
+          echo "OK：源码中无 AGPL 标记"
+
+  dco:
+    name: DCO 签名
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: 每个提交都要有 Signed-off-by
+        run: |
+          base="${{ github.event.pull_request.base.sha }}"
+          fail=0
+          for sha in $(git rev-list "$base"..HEAD); do
+            if ! git log -1 --format=%B "$sha" | grep -qiE '^Signed-off-by: .+ <.+@.+>'; then
+              echo "::error::提交 $sha 缺少 Signed-off-by，见 CONTRIBUTING.md"
+              fail=1
+            fi
+          done
+          exit $fail
