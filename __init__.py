@@ -1,16 +1,16 @@
-"""OH STORY for Hermes — the writing workbench, ported from oh-story-dsh.
+"""INK for Hermes — the writing workbench, ported from ink-dsh.
 
-The upstream project (zenstory-ai/oh-story-dsh) is a DSH plugin that adds four
+The upstream project (zenstory-ai/ink-dsh) is a DSH plugin that adds four
 creative workbenches to the DSH web app. Its parts, and what they become here:
 
     packages/dsh-plugin/src/index.ts          -> this file
       context.skills.registerProvider(...)     -> ctx.register_skill(...) per bundled skill
-      registerWorkspaceRoute(...)              -> dashboard/plugin_api.py (/api/plugins/oh-story/*)
+      registerWorkspaceRoute(...)              -> dashboard/plugin_api.py (/api/plugins/ink/*)
       production / role tools                  -> the ink_workspace tool below
     packages/dsh-plugin/src/client/index.tsx  -> desktop/plugin.js (pane + full page)
 
 The skills are bundled inside the plugin and stay read-only; the agent sees
-them as ``oh-story:<name>``. The workspace is plain markdown under
+them as ``ink:<name>``. The workspace is plain markdown under
 ``<Documents>/ink-workspaces/novel`` so the workbench
 pane, the agent and the user all edit the same files.
 """
@@ -31,7 +31,7 @@ TEXT_SUFFIXES = {".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".csv"}
 
 # pack directory -> what it ships (the four upstream packs)
 PACKS = {
-    "oh-story": "小说",
+    "ink": "小说",
 }
 
 INTERNAL_FILES = {
@@ -42,7 +42,7 @@ INTERNAL_FILES = {
 WORKSPACE_TOOL = {
     "name": "ink_workspace",
     "description": (
-        "Read and write the OH STORY writing workbench. The workbench page in Hermes Desktop "
+        "Read and write the INK writing workbench. The workbench page in Hermes Desktop "
         "shows the same files, so anything written here appears there immediately. "
         "action='list' returns the file tree of the novel workspace; "
         "action='read' returns one file; action='write' replaces a file's full content "
@@ -220,7 +220,7 @@ def _agents_template() -> str:
     try:
         return path.read_text(encoding="utf-8")
     except OSError:
-        return "# OH STORY 写作工作区\n\n长篇续写先 `skill_view` 加载 `oh-story:story-long-write`。\n"
+        return "# INK 写作工作区\n\n长篇续写先 `skill_view` 加载 `ink:story-long-write`。\n"
 
 
 AGENTS_MARKER = "<!-- ink:agents v2 -->"
@@ -272,14 +272,14 @@ _STATE_MODULE = None
 
 
 def _state_module():
-    """oh_state.py（纯标准库）按路径载入并缓存。"""
+    """ink_state.py（纯标准库）按路径载入并缓存。"""
     global _STATE_MODULE
     if _STATE_MODULE is not None:
         return _STATE_MODULE
     import importlib.util
 
-    path = Path(__file__).resolve().parent / "oh_state.py"
-    spec = importlib.util.spec_from_file_location("oh_story_state", path)
+    path = Path(__file__).resolve().parent / "ink_state.py"
+    spec = importlib.util.spec_from_file_location("ink_state_state", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     _STATE_MODULE = module
@@ -400,7 +400,7 @@ def ink_workspace(args: dict, **kwargs) -> str:
 
 
 def _register_skills(ctx) -> int:
-    """Bundle the four upstream skill packs as read-only ``oh-story:<name>`` skills."""
+    """Bundle the four upstream skill packs as read-only ``ink:<name>`` skills."""
     count = 0
     for pack in PACKS:
         pack_dir = SKILLS_DIR / pack
@@ -414,7 +414,7 @@ def _register_skills(ctx) -> int:
                 ctx.register_skill(name, skill_md)
                 count += 1
             except Exception as exc:  # noqa: BLE001
-                logger.warning("oh-story: skill %s not registered: %s", name, exc)
+                logger.warning("ink: skill %s not registered: %s", name, exc)
     return count
 
 
@@ -424,7 +424,7 @@ def _command_handler(workspace: str):
     def handler(raw_args: str = "", **kwargs) -> str:
         pack = "story"
         return (
-            f"[oh-story] 工作区 {workspace} 已就绪。先用 skill_view 加载 oh-story:{pack} "
+            f"[ink] 工作区 {workspace} 已就绪。先用 skill_view 加载 ink:{pack} "
             f"（或该包里的具体技能）再动手；所有文稿用 ink_workspace 工具读写，"
             f"workspace='{workspace}'，这样桌面端写作台面板会实时显示。\n"
             f"用户要求：{raw_args or '（未给出，先问要做什么）'}"
@@ -473,7 +473,7 @@ def _continuity_context() -> str:
     chapters = sorted((book / "正文").glob("*.md")) if (book / "正文").is_dir() else []
     tail = "、".join(chapter.stem for chapter in chapters[-3:]) or "（还没有正文）"
     return (
-        f"[oh-story 连续性上下文] 当前书：{book.name}\n"
+        f"[ink 连续性上下文] 当前书：{book.name}\n"
         f"最近章节：{tail}\n"
         "写新章或改旧章前先对齐这里的设定；写完正文后更新 追踪/上下文.md。\n\n"
         + text[:_TRACKING_LIMIT]
@@ -486,7 +486,7 @@ def _pre_llm_call(session_id: str = "", user_message: str = "", **kwargs):
     pending = _pending_tracking.pop(session_id, None)
     if pending:
         parts.append(
-            f"[oh-story] 上一轮改动了 {pending}；请同步更新 追踪/上下文.md"
+            f"[ink] 上一轮改动了 {pending}；请同步更新 追踪/上下文.md"
             "（当前剧情位置、尚未公开的信息、伏笔状态）。"
         )
     if pending or _TRACKING_TRIGGER.search(user_message or ""):
@@ -511,9 +511,9 @@ def _post_tool_call(tool_name: str = "", args=None, result=None, task_id: str = 
 def register(ctx):
     """Wire the four packs, the workspace tool, the slash commands and the hooks."""
     skills = _register_skills(ctx)
-    ctx.register_tool(name="ink_workspace", toolset="oh_story",
+    ctx.register_tool(name="ink_workspace", toolset="ink_state",
                       schema=WORKSPACE_TOOL, handler=ink_workspace)
     ctx.register_hook("pre_llm_call", _pre_llm_call)
     ctx.register_hook("post_tool_call", _post_tool_call)
     ctx.register_command("story", _command_handler("novel"), description="打开小说工作区并加载 Oh Story 技能", args_hint="<要做什么>")
-    logger.info("oh-story: %d bundled skills, 1 tool, 4 commands", skills)
+    logger.info("ink: %d bundled skills, 1 tool, 4 commands", skills)

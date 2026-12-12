@@ -1,4 +1,4 @@
-"""No-pytest self-check for the oh-story plugin.
+"""No-pytest self-check for the ink plugin.
 
 Run with the plain interpreter:
     python tests/selftest.py
@@ -28,7 +28,7 @@ for _stream in (sys.stdout, sys.stderr):
 
 
 def load_plugin():
-    spec = importlib.util.spec_from_file_location("oh_story_plugin", PLUGIN_DIR / "__init__.py")
+    spec = importlib.util.spec_from_file_location("ink_state_plugin", PLUGIN_DIR / "__init__.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

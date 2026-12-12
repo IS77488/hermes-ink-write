@@ -32,5 +32,5 @@ Include the Hermes version, the plugin version from `plugin.yaml`, reproduction 
 
 ## 已知的第三方行为
 
-`skills/oh-story/story-long-scan/` 与 `story-short-scan/` 内含平台榜单抓取脚本，由上游提供、按原样保留。
+`skills/ink/story-long-scan/` 与 `story-short-scan/` 内含平台榜单抓取脚本，由上游提供、按原样保留。
 它们访问第三方站点，是否符合各平台条款由使用者自行判断，本项目不作保证。

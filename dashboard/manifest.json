@@ -1,8 +1,8 @@
 {
-  "name": "oh-story",
-  "label": "OH STORY 写作台",
+  "name": "ink",
+  "label": "INK 写作台",
   "description": "小说 / 短剧 / 互动游戏 / 视频解说 四个工作区，文件树 + 编辑器 + 对话 Hermes",
   "icon": "BookOpen",
-  "tab": { "path": "/oh-story", "hidden": true },
+  "tab": { "path": "/ink", "hidden": true },
   "api": "plugin_api.py"
 }

@@ -5,8 +5,8 @@
 
 ## 一句话结论
 
-除 `skills/oh-story/` 与 `skills/_reserved/` 两个技能包原样来自 MIT 的
-[`zenstory-ai/oh-story-dsh`](https://github.com/zenstory-ai/oh-story-dsh)（`b920a75afe`）外，
+除 `skills/ink/` 与 `skills/_reserved/` 两个技能包原样来自 MIT 的
+[上游项目](https://github.com/zenstory-ai/oh-story-dsh)（`b920a75afe`）外，
 **本仓库所有代码均为独立编写**，不包含任何 AGPL-3.0 或无许可证项目的源码。
 
 ## 逐文件来源
@@ -18,8 +18,8 @@
 | `desktop/plugin.js` `desktop/workbench.css` | 本仓库编写（布局参考上游设计，未复制代码） | MIT |
 | `tests/` | 本仓库编写 | MIT |
 | `assets/AGENTS.template.md` `assets/screenshot-workbench.png` | 本仓库编写 / 本机截图 | MIT |
-| `skills/oh-story/**` | 上游 oh-story-dsh，原样保留 | MIT（版权归原作者） |
-| `skills/_reserved/**` | 上游 oh-story-dsh，原样保留、未注册 | MIT（版权归原作者） |
+| `skills/ink/**` | 上游项目，原样保留 | MIT（版权归原作者） |
+| `skills/_reserved/**` | 上游项目，原样保留、未注册 | MIT（版权归原作者） |
 | `docs/port-architecture.md` `docs/provenance.md` `README*` `CONTRIBUTING.md` `SECURITY.md` `CHANGELOG.md` | 本仓库编写 | MIT |
 
 ## 只借鉴思路的两个项目
@@ -42,7 +42,7 @@
    出现 AGPL 标记时直接失败。
 3. **提交需带 DCO 签名**：每个提交必须包含 `Signed-off-by:`，等于贡献者声明「这段代码是我写的，
    或者我有权按 MIT 提交」。见 `CONTRIBUTING.md`。
-4. **上游技能包是 MIT**：`zenstory-ai/oh-story-dsh` 的 LICENSE 为 MIT，可再分发。
+4. **上游技能包是 MIT**：上游仓库的 LICENSE 为 MIT，可再分发。
 
 ## 如果你要引入 AGPL 项目的代码
 

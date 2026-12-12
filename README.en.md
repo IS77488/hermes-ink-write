@@ -9,7 +9,7 @@ instead of being carried in context.
 Repo: `hermes-ink-write` · plugin id: `ink` · license: MIT
 
 > **What is actually implemented: long-form novels only.**
-> Upstream oh-story-dsh has four workbenches. Only the novel one is finished here; short-drama,
+> The upstream project has four workbenches. Only the novel one is finished here; short-drama,
 > interactive-game and video-recap are **not implemented** — the code and docs only leave room for them
 > (see [Reserved slots](#reserved-slots-the-other-three-workbenches)).
 > They are not "needs polish", they are "not built": their skill packs sit untouched in `skills/_reserved/`,
@@ -17,7 +17,7 @@ Repo: `hermes-ink-write` · plugin id: `ink` · license: MIT
 
 ![Workbench: brand bar · file tree · editor · chat panel](assets/screenshot-workbench.png)
 
-Ported from [zenstory-ai/oh-story-dsh](https://github.com/zenstory-ai/oh-story-dsh) (MIT, skill packs at `b920a75afe`),
+Ported from [the upstream project](https://github.com/zenstory-ai/oh-story-dsh) (MIT, skill packs at `b920a75afe`),
 keeping its novel workbench layout and skill pack, plus a continuity ledger, review, pacing, style fingerprint,
 volume summaries, version history and cost stats.
 
@@ -100,13 +100,13 @@ integration points — nothing was scrubbed or hidden. Change the four places be
 
 | Workbench | Skill pack | Status |
 |---|---|---|
-| Novel | `skills/oh-story/` (14) | ✅ **implemented and registered** |
+| Novel | `skills/ink/` (14) | ✅ **implemented and registered** |
 | Short drama | `skills/_reserved/short-drama/` (12) | ⬜ reserved: pack present, unregistered, no UI |
 | Interactive game | `skills/_reserved/novel-to-game/` (5) | ⬜ reserved: pack present, unregistered, no UI |
 | Video recap | `skills/_reserved/video-recap/` (2) | ⬜ reserved: pack present, unregistered, no UI |
 
 The three reserved packs sit as-is in `skills/_reserved/`; `_register_skills()` only walks `PACKS`
-(currently `oh-story` alone), so they never appear in the `ink:*` skill list and have no command or UI.
+(currently `ink` alone), so they never appear in the `ink:*` skill list and have no command or UI.
 
 Four places to wire one up:
 
@@ -127,7 +127,7 @@ see the license section below.
 ## License
 
 MIT, see [LICENSE](LICENSE). The original workbench design and novel skill pack come from
-[zenstory-ai/oh-story-dsh](https://github.com/zenstory-ai/oh-story-dsh) (MIT, `b920a75afe`); copyright belongs to its authors.
+[the upstream project](https://github.com/zenstory-ai/oh-story-dsh) (MIT, `b920a75afe`); copyright belongs to its authors.
 
 See [`docs/provenance.md`](docs/provenance.md) for the file-by-file provenance record.
 

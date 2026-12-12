@@ -1,4 +1,4 @@
-"""Backend for the OH STORY page, mounted at ``/api/plugins/oh-story/``.
+"""Backend for the INK page, mounted at ``/api/plugins/ink/``.
 
 The page is a writing workbench: four workspaces under
 ``<Documents>/ink-workspaces/`` (novel), each a plain
@@ -32,14 +32,14 @@ router = APIRouter()
 
 
 def _load_state():
-    """oh_state.py 在插件根目录；plugin_api 是按文件路径加载的，走显式载入。"""
+    """ink_state.py 在插件根目录；plugin_api 是按文件路径加载的，走显式载入。"""
     import importlib.util
 
     cached = globals().get("_OH_STATE")
     if cached is not None:
         return cached
-    path = Path(__file__).resolve().parent.parent / "oh_state.py"
-    spec = importlib.util.spec_from_file_location("oh_story_state", path)
+    path = Path(__file__).resolve().parent.parent / "ink_state.py"
+    spec = importlib.util.spec_from_file_location("ink_state_state", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     globals()["_OH_STATE"] = module
@@ -94,7 +94,7 @@ def _agents_template() -> str:
     try:
         return path.read_text(encoding="utf-8")
     except OSError:
-        return "# OH STORY 写作工作区\n\n长篇续写先 `skill_view` 加载 `oh-story:story-long-write`。\n"
+        return "# INK 写作工作区\n\n长篇续写先 `skill_view` 加载 `ink:story-long-write`。\n"
 
 
 def _book_of(path: Path, base: Path) -> Path | None:
@@ -119,10 +119,10 @@ AGENTS_APPEND = """
 `追踪/连续性.md` 里的「⚠ 既定事实」绝对不能违反，也不能省略。
 
 写完一章必须结算（否则下一章会忘）：
-1. 记账：`oh_story_workspace action="track" workspace="novel" book="<书名>" chapter=N kind="foreshadow|possession|promise|fact" text="..."`，
+1. 记账：`ink_state_workspace action="track" workspace="novel" book="<书名>" chapter=N kind="foreshadow|possession|promise|fact" text="..."`，
    伏笔可加 `plan="第X章回收"`，持有物加 `owner=`/`item=`，承诺加 `maker=`/`to=`。
 2. 收尾：`action="track" ... kind="foreshadow" id="F3" status="resolved"`。
-3. 本章摘要（150–250 字，只写发生了什么）：`oh_story_workspace action="summary" ... chapter=N title="章标题" text="..."`。
+3. 本章摘要（150–250 字，只写发生了什么）：`ink_state_workspace action="summary" ... chapter=N title="章标题" text="..."`。
 4. 有灵感就记：`action="idea" ... text="..." kind="plot|scene|dialogue|twist" priority=1-5`。
 
 改 `正文/` 会自动归档旧版到 `正文/.versions/`；`追踪/*.json` 是内部状态，别手改，改 `追踪/*.md` 也没用（都是投影）。
@@ -402,9 +402,10 @@ def _provider_targets() -> list[dict[str, Any]]:
     except OSError:
         return []
 
-    providers: dict[str, dict[str, str]] = {}
+    providers: dict[str, dict[str, Any]] = {}
     current: str | None = None
     in_block = False
+    in_models = False
     for raw in text.splitlines():
         if not raw.strip() or raw.lstrip().startswith("#"):
             continue
@@ -413,14 +414,34 @@ def _provider_targets() -> list[dict[str, Any]]:
         if indent == 0:
             in_block = stripped.startswith("providers:")
             current = None
+            in_models = False
             continue
         if not in_block:
             continue
         if indent == 2 and stripped.endswith(":"):
             current = stripped[:-1]
-            providers[current] = {}
+            providers[current] = {"_models": []}
+            in_models = False
             continue
-        if indent >= 4 and current and ":" in stripped:
+        if not current or indent < 4:
+            continue
+        if stripped.startswith("models:"):
+            # 每个 provider 自己声明的模型清单（inline `{}` 或缩进子块都认）
+            in_models = True
+            rest = stripped[len("models:"):].strip()
+            if rest.startswith("{"):
+                for part in rest.strip("{} ").split(","):
+                    name = part.partition(":")[0].strip().strip('"').strip("'")
+                    if name:
+                        providers[current]["_models"].append(name)
+            continue
+        if in_models and indent >= 6:
+            name = stripped.partition(":")[0].strip().strip('"').strip("'")
+            if name:
+                providers[current]["_models"].append(name)
+            continue
+        in_models = False
+        if ":" in stripped:
             key, _, value = stripped.partition(":")
             value = value.strip().strip('"').strip("'")
             if key in ("base_url", "model", "key_env", "api_key", "name") and value:
@@ -437,11 +458,15 @@ def _provider_targets() -> list[dict[str, Any]]:
             key = os.environ.get(env_name) or _dotenv().get(env_name, "")
         if not key:
             continue
+        default_model = conf.get("model") or ""
+        listed = [name for name in dict.fromkeys(conf.get("_models") or []) if name]
+        models = ([default_model] if default_model else []) + [m for m in listed if m != default_model]
         out.append({
             "id": pid,
             "label": conf.get("name") or pid,
             "base_url": base,
-            "model": conf.get("model") or "",
+            "model": default_model,
+            "models": models,
             "_key": key,
         })
     return out
@@ -672,7 +697,7 @@ PACING_SCHEMA = """{
 
 
 def _pacing_problems(rows: list[dict[str, Any]]) -> list[dict[str, str]]:
-    """规则检测只有一份实现，放在 oh_state 里，工具与 API 共用。"""
+    """规则检测只有一份实现，放在 ink_state 里，工具与 API 共用。"""
     return _load_state().pacing_problems(rows)
 
 
@@ -1061,7 +1086,7 @@ def chat(body: dict = Body(...)) -> dict:
             context = ""
 
     system = (
-        "你是 OH STORY 写作台里的写作助手。工作区是本地 markdown 项目，"
+        "你是 INK 写作台里的写作助手。工作区是本地 markdown 项目，"
         "你的回答会直接显示在写作台右侧。要改文件时，用 ```file:相对路径 代码块 给出完整新内容，"
         "写作台会把它展示成可一键应用的改动。保持简洁，不要客套。"
     )
@@ -1107,11 +1132,40 @@ _JOBS: dict[str, dict] = {}
 _JOBS_LOCK = threading.Lock()
 
 
+def _browse_places() -> list[dict[str, str]]:
+    """弹窗顶部的快捷位置：常用目录 + 各盘符。"""
+    home = Path.home()
+    places: list[dict[str, str]] = []
+    for name, path in (
+        ("桌面", home / "Desktop"),
+        ("文档", home / "Documents"),
+        ("下载", home / "Downloads"),
+        ("素材库", _root() / "_reference"),
+        ("主目录", home),
+    ):
+        try:
+            if path.is_dir():
+                places.append({"name": name, "path": str(path)})
+        except OSError:
+            continue
+    if os.name == "nt":
+        for letter in "CDEFGHIJKLMNOPQRSTUVWXYZ":
+            drive = Path(f"{letter}:\\")
+            try:
+                if drive.exists():
+                    places.append({"name": f"{letter}:", "path": str(drive)})
+            except OSError:
+                continue
+    else:
+        places.append({"name": "/", "path": "/"})
+    return places
+
+
 @router.get("/browse")
 def browse(path: str = Query("")) -> dict[str, Any]:
     """目录浏览：素材库挑原文用，只列目录和 txt/md/epub。
 
-    从「文档」起步，限制在用户主目录内；越界一律退回起点。
+    整台机器都能走（含其他盘符）；path 为空或不可读时退回「文档」。
     """
     home = Path.home()
     start = home / "Documents"
@@ -1124,10 +1178,9 @@ def browse(path: str = Query("")) -> dict[str, Any]:
             if not candidate.is_absolute():
                 candidate = start / candidate
             candidate = candidate.resolve()
-            candidate.relative_to(home)
             if candidate.is_dir():
                 target = candidate
-        except (OSError, ValueError):
+        except (OSError, RuntimeError, ValueError):
             target = start
 
     dirs: list[dict[str, str]] = []
@@ -1149,13 +1202,14 @@ def browse(path: str = Query("")) -> dict[str, Any]:
             continue
 
     parent = ""
-    if target != home:
-        try:
-            target.relative_to(home)
-            parent = str(target.parent)
-        except ValueError:
-            parent = ""
-    return {"path": str(target), "parent": parent, "dirs": dirs[:300], "files": files[:300]}
+    try:
+        up = target.parent
+        if up != target:
+            parent = str(up)
+    except (OSError, RuntimeError):
+        parent = ""
+    return {"path": str(target), "parent": parent, "places": _browse_places(),
+            "dirs": dirs[:300], "files": files[:300]}
 
 
 def _ref_root() -> Path:

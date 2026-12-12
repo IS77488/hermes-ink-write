@@ -7,14 +7,14 @@
 仓库：`hermes-ink-write`　·　插件 id：`ink`　·　许可：MIT
 
 > **实际实现的范围：只有长篇小说。**
-> 上游 oh-story-dsh 的四个工作区里，本插件只做完了小说这一个；短剧、互动游戏、视频解说
+> 上游项目的四个工作区里，本插件只做完了小说这一个；短剧、互动游戏、视频解说
 > 三个工作区**没有实现**，只在代码与文档里留了接入位置（见[预留窗口](#预留窗口另外三个工作区)）。
 > 它们不是「待优化」，是「还没做」——对应技能包原样放在 `skills/_reserved/`，未注册、无界面，
 > 欢迎自行拓展或提交 PR。
 
 ![工作台：品牌条 · 文件树 · 编辑器 · 右侧对话栏](assets/screenshot-workbench.png)
 
-移植自 [zenstory-ai/oh-story-dsh](https://github.com/zenstory-ai/oh-story-dsh)（MIT，技能包取自 `b920a75afe`），保留其小说工作台的布局与技能包，另加连续性账本、审校、节奏、文风、卷摘要、版本历史与成本统计。
+移植自 [上游项目](https://github.com/zenstory-ai/oh-story-dsh)（MIT，技能包取自 `b920a75afe`），保留其小说工作台的布局与技能包，另加连续性账本、审校、节奏、文风、卷摘要、版本历史与成本统计。
 
 ## 已实现（小说）
 
@@ -94,12 +94,12 @@ API key 只在服务端读取，不下发到页面。未选择辅助模型时回
 
 | 工作区 | 技能包 | 状态 |
 |---|---|---|
-| 小说 | `skills/oh-story/`（14 个） | ✅ **已实现并注册** |
+| 小说 | `skills/ink/`（14 个） | ✅ **已实现并注册** |
 | 短剧 | `skills/_reserved/short-drama/`（12 个） | ⬜ 预留：技能包在，未注册、无界面 |
 | 互动游戏 | `skills/_reserved/novel-to-game/`（5 个） | ⬜ 预留：技能包在，未注册、无界面 |
 | 视频解说 | `skills/_reserved/video-recap/`（2 个） | ⬜ 预留：技能包在，未注册、无界面 |
 
-三个预留包原样放在 `skills/_reserved/`，`_register_skills()` 只遍历 `PACKS`（当前只有 `oh-story`），
+三个预留包原样放在 `skills/_reserved/`，`_register_skills()` 只遍历 `PACKS`（当前只有 `ink`），
 所以它们不会出现在 `ink:*` 技能列表里，也没有对应的命令和界面。
 
 接入一个工作区要改四处：
@@ -119,7 +119,7 @@ API key 只在服务端读取，不下发到页面。未选择辅助模型时回
 
 ## 许可
 
-MIT，见 [LICENSE](LICENSE)。工作台原始设计与小说技能包来自 [zenstory-ai/oh-story-dsh](https://github.com/zenstory-ai/oh-story-dsh)（MIT，`b920a75afe`），版权归其作者。
+MIT，见 [LICENSE](LICENSE)。工作台原始设计与小说技能包来自上游项目（MIT，`b920a75afe`），版权归其作者。
 
 来源与清洁室记录见 [`docs/provenance.md`](docs/provenance.md)。
 

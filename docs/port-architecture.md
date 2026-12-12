@@ -1,6 +1,6 @@
 # Ink：从 DSH 移植到 Hermes 的架构
 
-以 [`zenstory-ai/oh-story-dsh`](https://github.com/zenstory-ai/oh-story-dsh)（MIT）为蓝本，把写作工作台做成 Hermes 插件。
+以 [上游项目](https://github.com/zenstory-ai/oh-story-dsh)（MIT）为蓝本，把写作工作台做成 Hermes 插件。
 本文件记录两边的一一对应关系、为什么这么落，以及实测踩过的坑。
 
 > **实现范围：只有小说工作区。** 上游的短剧 / 互动游戏 / 视频解说三个工作区未实现，
@@ -10,7 +10,7 @@
 ## 一、原项目是怎么组织的
 
 ```
-oh-story-dsh/
+upstream/
 ├── packages/dsh-plugin/          ← 插件本体
 │   ├── package.json              dsh.bundle.patch + dsh.client.inject（声明注入点）
 │   └── src/
@@ -19,8 +19,8 @@ oh-story-dsh/
 │       │   ├── registerWorkspaceRoute(context, ...)   工作区 HTTP 路由 + workbench.css
 │       │   └── registerOhStoryProductionTool(...)     生图 / 生视频 / 配音
 │       └── client/index.tsx      157KB React：工作台面板、文件树、Markdown 预览……
-└── packages/knowledge/           ← 上游四个技能包（oh-story / short-drama /
-                                     novel-to-game / video-recap）；本插件只分发 oh-story
+└── packages/knowledge/           ← 上游四个技能包（小说 / 短剧 /
+                                     互动游戏 / 视频解说）；本插件只分发小说
 ```
 
 要点：**技能 + 工具 + HTTP 路由 + UI 面板** 四件套，UI 不是独立应用，而是挂在宿主会话界面里。
@@ -104,9 +104,9 @@ Agent ──ink_workspace 工具──────┘                           
 第 2 行  minmax(0,1fr)   三列：文件树 │ 编辑器 │ 对话
 ```
 
-- `.oh-story-host` 的 `grid-template-rows: 40px minmax(0, 1fr)`；三列元素内联 `gridRow: 2`，漏一个就被挤到第一行。
+- `.ink-host` 的 `grid-template-rows: 40px minmax(0, 1fr)`；三列元素内联 `gridRow: 2`，漏一个就被挤到第一行。
 - 文件树列内部再分两个页卡：**项目**（工作区）/ **素材库**（`_reference/` 拆解结果）。
-- 面板与宿主导航条重叠时，靠 `--oh-story-top` 变量让位（`margin-top` + `height: calc(100% - …)`），
+- 面板与宿主导航条重叠时，靠 `--ink-top` 变量让位（`margin-top` + `height: calc(100% - …)`），
   不要用 `padding` —— 面板背景会盖住宿主标题区，看起来像一条空白带。
 
 ## 七、素材库（参考小说库）
@@ -130,7 +130,7 @@ Agent ──ink_workspace 工具──────┘                           
   2. `PUT /file` 写入时，按 `path.split('/')[0]` 找到书目录补一份
   3. Agent 工具 `ink_workspace` 的 `write` / `list`，逻辑同上
 - 跳过 `.` / `_` 开头的目录（`_reference` 不写）
-- **标记字符串必须与模板一致**：模板里是 `ink:agents v2`、代码里查 `oh-story:agents v2` 时，
+- **标记字符串必须与模板一致**：模板里是 `ink:agents v2`、代码里查 `ink:agents v2` 时，
   每轮都会认为「没有约定」而重复追加，书里就会出现两份同样的段落。
 
 ## 九、状态层：一章写完必须结算

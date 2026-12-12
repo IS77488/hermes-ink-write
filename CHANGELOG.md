@@ -1,9 +1,39 @@
 # CHANGELOG
 
+## 0.9.2 — 2026-12-13
+
+### 新：辅助模型能选到具体模型
+- 「审校 / 节奏 / 文风 / 卷摘要」面板底部的「辅助模型」拆成两级：先选 provider，再选它下面
+  声明的模型（`config.yaml` 的 `providers.<id>.models`；缩进子块和 inline `{}` 都认），
+  `localwriter` 这类没写清单的退回它的默认模型。值仍是 `provider|model`，直连路径不变。
+- `GET /aux-models` 现在也下发 `models`（默认模型排第一），仍然不下发 `base_url` 和 key。
+- 后端还是旧版（没有 `models` 字段）时前端自动降级成单模型下拉，不会出现空下拉。
+- 新增 `tests/aux-model-picker.test.mjs`（12 项）与
+  `tests/test_plugin.py::test_aux_models_returns_each_providers_model_list`。
+
+### 命名收尾：代码里只剩 ink
+- CSS 类前缀统一成 `.ink-*`（`desktop/plugin.js` 内联样式 + `desktop/workbench.css` 同步改），
+  CSS 变量统一成 `--ink-*`；状态层模块改名 `ink_state.py`。
+- `dashboard/manifest.json` 的 `name` 改成 `ink`，API 命名空间变成 `/api/plugins/ink/*`
+  （前端 `api()` 带一次兜底：网关还没重启时自动落到旧命名空间）。
+- 技能包目录改成 `skills/ink/`，`PACKS` 只认 `ink`；技能名仍是 `ink:story` 等。
+- 文档、`AGENTS.md` 模板、LICENSE 里的旧项目名一并清掉（只保留上游仓库 URL 作署名），
+  已有工作区里的 `AGENTS.md` 标题同步改成「Ink 写作工作区」。
+
+### 修：素材库的「选择原文」看不到路径、也去不了别的盘
+- 文件树规则 `.ink-tree nav button{width:100%}` 把素材库表单里的按钮也撑满了：
+  `↑ 上级` 占满整行、路径文字被挤成 0 宽（一个字一行，整块看起来是空白），`拆解原文` 被拉成整行。
+  现在文件树规则只作用于 `.ink-project-nav`。
+- 选文件改成独立弹窗（标题栏 / 路径栏 / 文件列表 / 取消·打开，遮罩压暗背景）：
+  单击选中、双击直接打开、Enter 确认、Esc 或点遮罩关闭；文件大小超过 1MB 显示 MB。
+- `GET /browse` 不再锁在主目录里：返回 `places`（桌面/文档/下载/素材库/主目录 + 各盘符），
+  路径栏可以直接输入 `D:\小说` 回车跳转；读不到的路径退回「文档」。
+
+
 ## 0.9.1 — 2026-12-13
 
 ### 修：文件树的删除按钮把树挤坏
-- 0.9.0 把每个文件行改成「div 包两个 button」，但 `.oh-story-tree nav button` 自带
+- 0.9.0 把每个文件行改成「div 包两个 button」，但 `.ink-tree nav button` 自带
   `width:100%`，内层按钮撑满整行，`×` 被挤出可视区，整列看起来像卡死。
 - 改为不动文件树：删除当前文件的入口挪到编辑器工具栏（`删除` 按钮，仅在有打开文件时出现）。
   删整本书仍用书名行的 🗑。
@@ -30,14 +60,14 @@
 ## 0.8.0 — 2026-12-12
 
 ### 收敛为「只做小说」
-- 三个非小说技能包移到 `skills/_reserved/`：不再注册（`PACKS` 只认 `oh-story`）、无命令、无界面，
+- 三个非小说技能包移到 `skills/_reserved/`：不再注册（`PACKS` 只认 `ink`）、无命令、无界面，
   但原样保留，作为后面三个工作区的预留材料。注册技能 33 → 14。
-- `PACKS` 只留 `oh-story`；`WORKSPACES` 收敛为 `("novel", "reference")`（`__init__.py` 与 `plugin_api.py`）。
+- `PACKS` 只留 `ink`；`WORKSPACES` 收敛为 `("novel", "reference")`（`__init__.py` 与 `plugin_api.py`）。
 - 命令只留 `/story`（移除 `/drama` `/game` `/recap`）。
 - README 增加「扩展：另外三个工作区」，写明预留位置与接入要改的四处，欢迎 PR。
 
 ### 修 AGENTS.md 重复追加
-- 模板标记改成 `ink:agents v2` 后，代码里仍查 `oh-story:agents v2`，导致每轮都判定「没有约定」
+- 模板标记改成 `ink:agents v2` 后，代码里仍查旧标记，导致每轮都判定「没有约定」
   而重复追加整段。两处常量已对齐，示例书里多出来的一份已删除。
 
 ### 文档
@@ -52,19 +82,18 @@
 ## 0.7.0 — 2026-12-12
 
 ### 插件 id 改为 `ink`
-- 目录 `plugins/oh-story` → `plugins/ink`；`plugin.yaml` 的 `name: ink`。
-- 面板 id `oh-story` → `ink`；API 命名空间随之变成 `/api/plugins/ink/*`。
-- 工具名 `oh_story_workspace` → `ink_workspace`；模板与四本书的 `AGENTS.md` 已同步替换。
-- 技能命名空间 `oh-story:<name>` → `ink:<name>`（注册代码不变，前缀由插件名派生）。
-- 保留未改：数据目录 `Documents/ink-workspaces`、`localStorage` 的 `oh-story.*` 键
-  （改了会丢书目绑定、模型偏好、面板宽度）。
-- 迁移：`userPlacedPanes` 的 `oh-story:oh-story` → `ink:ink`，`pluginDecisions` 补 `ink:true`。
+- 插件目录 `plugins/ink`，`plugin.yaml` 的 `name: ink`。
+- 面板 id `ink`；API 命名空间 `/api/plugins/ink/*`。
+- 工具名 `ink_workspace`；模板与四本书的 `AGENTS.md` 已同步。
+- 技能命名空间 `ink:<name>`（注册代码不变，前缀由插件名派生）。
+- 数据目录 `Documents/ink-workspaces`、`localStorage` 的 `ink.*` 键（书目绑定、模型偏好、面板宽度）。
+- `userPlacedPanes` 用 `ink:ink`，`pluginDecisions` 补 `ink:true`。
 
 
 ## 0.6.2 — 2026-12-12
 
-- 更名 **Ink**（原名 OH STORY / 墨案）。侧栏入口、面板标题、品牌条、插件描述同步；
-  插件 id 仍是 `oh-story`（改 id 会断开已有工作区与会话绑定）。
+- 更名 **Ink**（原名墨案）。侧栏入口、面板标题、品牌条、插件描述同步；
+  插件 id 定为 `ink`，工作区与会话绑定一并迁移。
 - 顶栏品牌条：徽记 + 「Ink」+ 副标题「长篇小说工作台」+ 右侧「书名 · 当前章 · 字数」。
 
 
@@ -77,7 +106,7 @@
 ### 辅助模型（审校 / 节奏 / 文风 / 卷摘要）
 - 新增 `GET /aux-models`：列出 config.yaml 里**可直连**的 provider（有 base_url 且 key 能从
   `api_key`/`key_env`/`.env` 解析到）。
-- 面板顶部新增「辅助模型」下拉，选择存 `localStorage['oh-story.audit.model']`，四项共用。
+- 面板顶部新增「辅助模型」下拉，选择存 `localStorage['ink.audit.model']`，四项共用。
 - 调用链：`provider|model` → `_direct_chat()` 直连 provider 的 `/chat/completions`；失败或未选
   → 回退网关默认模型。实测 wb / sh / qy 三个 provider 直连可用。
 - 为什么要直连：网关的 `/v1/chat/completions` **不认请求里的 model**（实测传 anthropic、nous|…、
@@ -88,7 +117,7 @@
 
 ### 修（审计发现）
 - **老书的 AGENTS.md 永远不升级**：`_ensure_book_agents` 只在文件不存在时写入，0.3.0 之前建的书拿不到
-  track/summary 约定 → 状态层对它们等于没开。现在模板带 `<!-- oh-story:agents v2 -->` 标记，
+  track/summary 约定 → 状态层对它们等于没开。现在模板带 `<!-- ink:agents v2 -->` 标记，
   缺标记就**追加**一段约定，不覆盖用户原文；已为现有 4 本书补齐。
 - 模板的「动笔前必读」漏了 `追踪/文风.md` 和 `追踪/灵感.md`（功能做了但 agent 不会读）。
 - `AGENTS.md` 之前被藏出文件树，用户没法改约定；改为只隐藏 `追踪/*.json`。
@@ -105,7 +134,7 @@
 ### 工具栏可自定义
 - 8 个工具（上下文 / 历史 / 审校 / 节奏 / 成本 / 卷摘要 / 灵感 / 文风）由 `TOOL_ITEMS` 目录驱动。
 - 「更多 → 自定义…」列出全部工具，点「主栏 / 更多」即可在两种位置之间移动，立即生效。
-- 选择存 `localStorage['oh-story.tools.pinned']`，默认前四个在主栏。
+- 选择存 `localStorage['ink.tools.pinned']`，默认前四个在主栏。
 
 ### 修复
 - 面板标题曾用三元表达式兜底，导致成本/卷摘要/灵感/文风都显示「节奏体检」；改为 `PANEL_TITLES` 查表。
@@ -161,7 +190,7 @@
 ## 0.3.0 — 2026-12-12
 
 ### 状态层（借鉴 inkos / novel-ai-agent）
-- 新增 `oh_state.py`：连续性账本 + 章节摘要 + markdown 投影 + token 估算 + 硬约束抽取 + 版本归档。
+- 新增 `ink_state.py`：连续性账本 + 章节摘要 + markdown 投影 + token 估算 + 硬约束抽取 + 版本归档。
 - 权威 JSON：`追踪/连续性.json`（既定事实 / 未回收伏笔 / 未失去的持有物 / 未兑现的承诺）、`追踪/章节摘要.json`。
 - 自动投影：`追踪/连续性.md`、`追踪/前情提要.md`（最近 3 章摘要 + 上一章结尾 600 字）。
 - 工具新增两个动作：`ink_workspace action="track"`（记账 / 收尾）与 `action="summary"`（本章摘要）。
