@@ -217,6 +217,43 @@ def write_file(body: dict = Body(...)) -> dict:
             "chars": len(re.findall(r"[\u4e00-\u9fa5]", content))}
 
 
+@router.post("/delete")
+def delete_entry(body: dict = Body(...)) -> dict:
+    """删除一个文件，或整本书目录。
+
+    body: {ws, path?}  → 删文件（含它的历史版本）
+    body: {ws, book}   → 删整本书目录（递归）
+    """
+    base = _workspace(str(body.get("ws") or "novel"))
+    path = str(body.get("path") or "").strip()
+    if path:
+        target = _safe(base, path)
+        if not target.exists():
+            raise HTTPException(status_code=404, detail="文件不存在")
+        rel = _rel(base, target)
+        if target.is_dir():
+            shutil.rmtree(target)
+        else:
+            versions = target.parent / ".versions"
+            target.unlink()
+            if versions.is_dir():
+                for old in versions.glob(target.stem + ".*" + target.suffix):
+                    try:
+                        old.unlink()
+                    except OSError:
+                        pass
+        return {"ok": True, "deleted": rel}
+
+    book = str(body.get("book") or "").strip()
+    if not book:
+        raise HTTPException(status_code=400, detail="删文件给 path，删书给 book")
+    target = _safe(base, book)
+    if not target.is_dir():
+        raise HTTPException(status_code=404, detail="这本书不存在")
+    shutil.rmtree(target)
+    return {"ok": True, "deleted": book}
+
+
 @router.get("/workbench.css")
 def workbench_css() -> dict:
     """The upstream plugin.css, served to the pane (it is injected as a <style>)."""
