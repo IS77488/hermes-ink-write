@@ -1,0 +1,61 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: ${{ matrix.os }} · py${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    env:
+      PYTHONIOENCODING: utf-8
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.11", "3.13"]
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Python 语法
+        shell: bash
+        run: |
+          python - <<'PY'
+          import ast, pathlib
+          files = [p for p in pathlib.Path('.').rglob('*.py') if '.git' not in p.parts]
+          for path in files:
+              ast.parse(path.read_text(encoding='utf-8'))
+          print(f'{len(files)} files parsed')
+          PY
+
+      - name: 自检（无 pytest 依赖）
+        run: python tests/selftest.py
+
+      - name: pytest
+        shell: bash
+        run: |
+          python -m pip install --quiet --upgrade pip pytest
+          python -m pytest tests -q
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "20"
+
+      - name: 桌面插件语法
+        shell: bash
+        run: |
+          cp desktop/plugin.js plugin-check.mjs
+          node --check plugin-check.mjs
+          echo "desktop/plugin.js OK"
+
+      - name: 工作台 CSS 存在且非空
+        shell: bash
+        run: test -s desktop/workbench.css && echo "workbench.css OK"
