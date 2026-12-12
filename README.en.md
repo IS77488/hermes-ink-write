@@ -36,7 +36,7 @@ volume summaries, version history and cost stats.
 | Idea bank | Idea pool with used / dropped / placed-in-chapter markers |
 | Cost | Reads `state.db` per session and totals calls and tokens |
 | Aux model | Review / pacing / style / volume can each pick their own provider and model (direct provider call, bypassing the gateway) |
-| Delete | 🗑 next to the book name removes the whole book directory; the × that appears on hover removes a single file (with its version history). Both ask for confirmation |
+| Delete | 🗑 next to the book name removes the whole book directory; with a file open, a 「删除」 button in the editor toolbar removes that file (with its version history). Both ask for confirmation |
 | One session per book | Created when a book is first selected, titled `写作台·<book>`; switching books switches context |
 
 ## Install
