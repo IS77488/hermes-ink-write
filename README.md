@@ -10,6 +10,8 @@
 > 它们不是「待优化」，是「还没做」——对应技能包原样放在 `skills/_reserved/`，未注册、无界面，
 > 欢迎自行拓展或提交 PR。
 
+![工作台：品牌条 · 文件树 · 编辑器（正在显示审校意见）](assets/screenshot-workbench.png)
+
 移植自 [zenstory-ai/oh-story-dsh](https://github.com/zenstory-ai/oh-story-dsh)（MIT，技能包取自 `b920a75afe`），保留其小说工作台的布局与技能包，另加连续性账本、审校、节奏、文风、卷摘要、版本历史与成本统计。
 
 ## 已实现（小说）
