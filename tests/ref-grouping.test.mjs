@@ -21,7 +21,7 @@ function chunkChapters(entries) {
 const cases = []
 const eq = (name, got, want) => cases.push({ name, ok: JSON.stringify(got) === JSON.stringify(want), got, want })
 
-eq('取章号', chapterNoOf('第235章 猛男裂开'), 235)
+eq('取章号', chapterNoOf('第235章 标题示例'), 235)
 eq('补零也能取', chapterNoOf('第007章 开端'), 7)
 eq('非章节返回 0', chapterNoOf('全书概要'), 0)
 eq('空值返回 0', chapterNoOf(''), 0)

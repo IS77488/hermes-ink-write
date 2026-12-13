@@ -242,7 +242,7 @@ const fmtNum = value => {
   return String(n)
 }
 
-/** 「第235章 猛男裂开」→ 235；取不到返回 0。 */
+/** 「第235章 标题」→ 235；取不到返回 0。 */
 function chapterNoOf(title) {
   const m = /第0*(\d+)章/.exec(title || '')
   return m ? Number(m[1]) : 0
