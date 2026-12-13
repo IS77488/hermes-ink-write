@@ -81,6 +81,8 @@ const OH_SKILLS = [
 ]
 
 const BOOK_SESSIONS_KEY = 'ink.book-sessions.v1'
+// 素材库是全局的，自己一条会话；用保留名，避免和真实书名撞。
+const REFERENCE_SESSION_KEY = '@reference'
 
 function loadBookSessions() {
   try { return JSON.parse(localStorage.getItem(BOOK_SESSIONS_KEY) || '{}') } catch (err) { return {} }
@@ -107,7 +109,7 @@ async function ensureBookSession(book, cwd) {
     cols: 120,
     cwd,
     source: 'desktop',
-    title: '写作台·' + book
+    title: '写作台·' + (book === REFERENCE_SESSION_KEY ? '素材库' : book)
   })
   map[book] = { runtime: created.session_id, stored: created.stored_session_id }
   saveBookSessions(map)
@@ -710,14 +712,20 @@ function Workbench() {
   }, [refEntry, book, workspace, reload])
 
   // Each book owns one Hermes session: resume it, then show its history.
+  // 素材库是全局的，用自己那条会话（标题「写作台·素材库」），不依附任何一本书。
+  const sessionOwner = leftView === 'reference' ? REFERENCE_SESSION_KEY : book
   useEffect(() => {
-    if (!book) return
+    if (!sessionOwner) return
     let alive = true
     setSessionError(null)
+    setSessionId('')
+    setMessages([])
     ;(async () => {
       try {
-        const cwd = rootRef2.current ? rootRef2.current + '/' + book : undefined
-        const record = await ensureBookSession(book, cwd)
+        const root = rootRef2.current
+        const isReference = sessionOwner === REFERENCE_SESSION_KEY
+        const cwd = root && !isReference ? root + '/' + book : (root || undefined)
+        const record = await ensureBookSession(sessionOwner, cwd)
         if (!alive) return
         setSessionId(record.runtime)
         const history = await readBookHistory(record.runtime)
@@ -728,7 +736,7 @@ function Workbench() {
       }
     })()
     return () => { alive = false }
-  }, [book])
+  }, [sessionOwner, book])
 
   // 模型与技能：右栏是这个书的真实 Hermes 会话，所以 /model 是会话级切换。
   useEffect(() => {
@@ -826,7 +834,15 @@ function Workbench() {
   // page never touches the gateway key; the open file rides along as context.
   const send = useCallback(async override => {
     const prompt = (typeof override === 'string' ? override : draft).trim()
-    if (!prompt || sending || !sessionId) return
+    if (!prompt || sending) return
+    if (!sessionId) {
+      // 静默丢弃过一次：素材库里点「拆解原文」看起来毫无反应，其实是这里没会话。
+      setMessages(current => [...current, {
+        role: 'system',
+        text: '这条没有发出去：会话还没建立好。看右栏上方有没有红色提示，稍等一下再发一次。'
+      }])
+      return
+    }
     setDraft('')
     setStreamText('')
     setMessages(current => [...current, { role: 'user', text: prompt }])
@@ -1012,7 +1028,13 @@ function Workbench() {
 
   const startAnalysis = useCallback(() => {
     const source = refSource.trim()
-    if (!source) return
+    if (!source) {
+      setMessages(current => [...current, {
+        role: 'system',
+        text: '先给一个原文：点「选择…」挑一个 txt / md，或者把路径直接填进「原文路径」。'
+      }])
+      return
+    }
     const fallback = source.split(/[\\/]/).pop().replace(/\.[^.]+$/, '')
     const target = refBookName.trim() || fallback || '未命名素材'
     const prompt = [
@@ -1306,7 +1328,8 @@ function Workbench() {
                             }),
                             jsx('button', {
                               type: 'button',
-                              disabled: refBusy || !refSource.trim(),
+                              title: '把这个 txt / md 拆成章节摘要、全书概要、角色档案、世界观、金手指五份素材',
+                              disabled: refBusy,
                               onClick: () => void startAnalysis(),
                               children: '拆解原文'
                             })
