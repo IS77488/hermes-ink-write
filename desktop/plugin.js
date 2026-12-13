@@ -242,6 +242,26 @@ const fmtNum = value => {
   return String(n)
 }
 
+/** 「第235章 猛男裂开」→ 235；取不到返回 0。 */
+function chapterNoOf(title) {
+  const m = /第0*(\d+)章/.exec(title || '')
+  return m ? Number(m[1]) : 0
+}
+
+/** 章节摘要按 100 章一段，返回 [[段名, 条目], …]。 */
+function chunkChapters(entries) {
+  const buckets = new Map()
+  for (const entry of entries) {
+    const n = chapterNoOf(entry.title)
+    const start = n ? Math.floor((n - 1) / 100) * 100 + 1 : 0
+    if (!buckets.has(start)) buckets.set(start, [])
+    buckets.get(start).push(entry)
+  }
+  return [...buckets.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([start, rows]) => [start ? `第 ${start}–${start + 99} 章` : '未编号', rows])
+}
+
 function groupFiles(files) {
   const groups = new Map()
   for (const file of files) {
@@ -371,6 +391,7 @@ function Workbench() {
   const [reference, setReference] = useState(null)
   const [refEntry, setRefEntry] = useState(null)
   const [refBusy, setRefBusy] = useState(false)
+  const [refFilter, setRefFilter] = useState('')
   const [refSource, setRefSource] = useState('')
   const [refBookName, setRefBookName] = useState('')
   const [refBrowse, setRefBrowse] = useState(null)
@@ -1390,20 +1411,78 @@ function Workbench() {
                       ? jsx('div', { className: 'ink-empty', children: jsx('p', { children: '素材库是全局的（四个工作台共用）。把要拆解的小说放进 _reference/<书名>/，或用下面「拆解原文」。' }) })
                       : (reference.books.length === 0
                           ? jsx('div', { className: 'ink-empty', children: jsx('p', { children: '还没有拆解结果。' }) })
-                          : reference.books.map(bookItem => jsxs('details', {
-                              className: 'ink-file-group',
-                              open: true,
-                              children: [
-                                jsxs('summary', { children: [bookItem.book, jsx('span', { children: bookItem.entries.length })] }),
-                                bookItem.entries.map(entry => jsx('button', {
-                                  type: 'button',
-                                  'data-selected': refEntry && refEntry.book === bookItem.book && refEntry.path === entry.path ? 'true' : undefined,
-                                  title: entry.path + ' · ' + entry.chars + ' 字',
-                                  onClick: () => void openReference(bookItem.book, entry.path),
-                                  children: (entry.kind === '章节摘要' ? '' : '[' + entry.kind + '] ') + entry.title
-                                }, bookItem.book + ':' + entry.path))
-                              ]
-                            }, bookItem.book)))
+                          : reference.books.map(bookItem => {
+                              const query = refFilter.trim().toLowerCase()
+                              const hits = bookItem.entries.filter(entry => !query
+                                || entry.title.toLowerCase().includes(query)
+                                || String(chapterNoOf(entry.title)).includes(query))
+                              const byKind = new Map()
+                              for (const entry of hits) {
+                                if (!byKind.has(entry.kind)) byKind.set(entry.kind, [])
+                                byKind.get(entry.kind).push(entry)
+                              }
+                              const order = ['章节摘要', '全书概要', '角色档案', '世界观', '金手指', '其他']
+                              const kinds = order.filter(kind => byKind.has(kind))
+                                .concat([...byKind.keys()].filter(kind => !order.includes(kind)))
+                              const entryButton = entry => jsx('button', {
+                                type: 'button',
+                                'data-selected': refEntry && refEntry.book === bookItem.book && refEntry.path === entry.path ? 'true' : undefined,
+                                title: entry.path + ' · ' + entry.chars + ' 字',
+                                onClick: () => void openReference(bookItem.book, entry.path),
+                                children: entry.title
+                              }, bookItem.book + ':' + entry.path)
+                              return jsxs('details', {
+                                className: 'ink-file-group',
+                                open: true,
+                                children: [
+                                  jsxs('summary', {
+                                    children: [
+                                      bookItem.book,
+                                      jsx('span', {
+                                        children: query ? hits.length + '/' + bookItem.entries.length : bookItem.entries.length
+                                      })
+                                    ]
+                                  }),
+                                  jsx('input', {
+                                    className: 'ink-ref-search',
+                                    value: refFilter,
+                                    placeholder: '筛选：章号或标题…',
+                                    onChange: event => setRefFilter(event.target.value),
+                                    style: {
+                                      width: '100%', boxSizing: 'border-box', minHeight: '24px',
+                                      margin: '2px 0 6px', padding: '2px 7px',
+                                      border: '1px solid var(--os-border)', borderRadius: '5px',
+                                      color: 'inherit', background: 'var(--dsw-alias-bg-base)',
+                                      font: '11px/1.5 inherit', outline: 'none'
+                                    }
+                                  }),
+                                  kinds.length === 0
+                                    ? jsx('div', { className: 'ink-ref-browse-empty', children: '没有匹配的素材' })
+                                    : kinds.map(kind => {
+                                        const rows = byKind.get(kind)
+                                        const sections = kind === '章节摘要' ? chunkChapters(rows) : [['', rows]]
+                                        return jsxs('details', {
+                                          className: 'ink-file-folder',
+                                          open: kind !== '章节摘要',
+                                          children: [
+                                            jsxs('summary', { children: [kind, jsx('span', { children: rows.length })] }),
+                                            ...sections.map(([label, list], index) => label
+                                              ? jsxs('details', {
+                                                  className: 'ink-file-folder',
+                                                  open: Boolean(query) || index === 0,
+                                                  style: { marginLeft: '10px' },
+                                                  children: [
+                                                    jsxs('summary', { children: [label, jsx('span', { children: list.length })] }),
+                                                    ...list.map(entryButton)
+                                                  ]
+                                                }, kind + ':' + label)
+                                              : list.map(entryButton))
+                                          ]
+                                        }, kind)
+                                      })
+                                ]
+                              }, bookItem.book)
+                            }))
                   ]
                 })
               : jsx('nav', {
