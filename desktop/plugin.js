@@ -83,6 +83,9 @@ const OH_SKILLS = [
 const BOOK_SESSIONS_KEY = 'ink.book-sessions.v1'
 // 素材库是全局的，自己一条会话；用保留名，避免和真实书名撞。
 const REFERENCE_SESSION_KEY = '@reference'
+// 写作台会话默认建在 Muses（scribe）名下；右栏「智能体」下拉可以换成别的 profile。
+const SESSION_PROFILE_KEY = 'ink.session.profile'
+const DEFAULT_SESSION_PROFILE = 'scribe'
 
 function loadBookSessions() {
   try { return JSON.parse(localStorage.getItem(BOOK_SESSIONS_KEY) || '{}') } catch (err) { return {} }
@@ -92,28 +95,32 @@ function saveBookSessions(map) {
   try { localStorage.setItem(BOOK_SESSIONS_KEY, JSON.stringify(map)) } catch (err) { /* ignore */ }
 }
 
-/** One Hermes session per book: created on first use, resumed afterwards. */
-async function ensureBookSession(book, cwd) {
+/** One Hermes session per (profile, book): created on first use, resumed afterwards. */
+async function ensureBookSession(book, cwd, profile) {
   const map = loadBookSessions()
-  const record = map[book]
+  // 会话绑定按「智能体 + 主体」分开存：换智能体不会复用别人的会话。
+  const key = (profile ? profile + '|' : '') + book
+  const record = map[key]
+  const owner = profile ? { profile } : {}
   if (record && record.stored) {
     try {
-      const resumed = await host.request('session.resume', { session_id: record.stored })
+      const resumed = await host.request('session.resume', { session_id: record.stored, ...owner })
       const runtime = resumed && resumed.session_id ? resumed.session_id : record.runtime
-      map[book] = { runtime, stored: record.stored }
+      map[key] = { runtime, stored: record.stored }
       saveBookSessions(map)
-      return map[book]
+      return map[key]
     } catch (err) { /* stored session gone: fall through and create a new one */ }
   }
   const created = await host.request('session.create', {
     cols: 120,
     cwd,
     source: 'desktop',
-    title: '写作台·' + (book === REFERENCE_SESSION_KEY ? '素材库' : book)
+    title: '写作台·' + (book === REFERENCE_SESSION_KEY ? '素材库' : book),
+    ...owner
   })
-  map[book] = { runtime: created.session_id, stored: created.stored_session_id }
+  map[key] = { runtime: created.session_id, stored: created.stored_session_id }
   saveBookSessions(map)
-  return map[book]
+  return map[key]
 }
 
 function messageText(message) {
@@ -429,6 +436,10 @@ function Workbench() {
   const [books, setBooks] = useState([])
   const [book, setBook] = useState('')
   const [sessionId, setSessionId] = useState('')
+  const [sessionProfile, setSessionProfile] = useState(() => {
+    try { return localStorage.getItem(SESSION_PROFILE_KEY) || DEFAULT_SESSION_PROFILE } catch (err) { return DEFAULT_SESSION_PROFILE }
+  })
+  const [profiles, setProfiles] = useState([])
   const [streamText, setStreamText] = useState('')
   const [modelRoute, setModelRoute] = useState(null)
   const [modelChoices, setModelChoices] = useState([])
@@ -725,7 +736,7 @@ function Workbench() {
         const root = rootRef2.current
         const isReference = sessionOwner === REFERENCE_SESSION_KEY
         const cwd = root && !isReference ? root + '/' + book : (root || undefined)
-        const record = await ensureBookSession(sessionOwner, cwd)
+        const record = await ensureBookSession(sessionOwner, cwd, sessionProfile)
         if (!alive) return
         setSessionId(record.runtime)
         const history = await readBookHistory(record.runtime)
@@ -736,7 +747,36 @@ function Workbench() {
       }
     })()
     return () => { alive = false }
-  }, [sessionOwner, book])
+  }, [sessionOwner, book, sessionProfile])
+
+  // 智能体（profile）列表：写作台会话建在谁名下，由右栏「智能体」下拉决定。
+  useEffect(() => {
+    let alive = true
+    ;(async () => {
+      try {
+        const data = await hostApi('/api/profiles')
+        if (alive) setProfiles((data && data.profiles) || [])
+      } catch (err) { /* 拉不到就只用默认那个 */ }
+    })()
+    return () => { alive = false }
+  }, [])
+
+  const pickSessionProfile = useCallback(name => {
+    const next = (name || '').trim() || DEFAULT_SESSION_PROFILE
+    setSessionProfile(next)
+    try { localStorage.setItem(SESSION_PROFILE_KEY, next) } catch (err) { /* ignore */ }
+  }, [])
+
+  const profileOptions = useMemo(() => {
+    const rows = (profiles || []).map(item => {
+      const meta = (item.ui_meta && item.ui_meta['hermes-bots']) || {}
+      return { name: item.name, label: item.display_name || meta.title || item.name }
+    })
+    if (!rows.some(row => row.name === sessionProfile)) {
+      rows.unshift({ name: sessionProfile, label: sessionProfile })
+    }
+    return rows
+  }, [profiles, sessionProfile])
 
   // 模型与技能：右栏是这个书的真实 Hermes 会话，所以 /model 是会话级切换。
   useEffect(() => {
@@ -1836,6 +1876,17 @@ function Workbench() {
                 jsx('strong', { children: '对话' }),
                 jsx('span', { children: book ? book : '未选择书目' }),
                 jsx('div', { style: { flex: 1 } }),
+                jsx('select', {
+                  className: 'ink-model-picker',
+                  style: { maxWidth: '104px' },
+                  title: '写作台会话建在哪个智能体名下（换一个就换一条会话）',
+                  value: sessionProfile,
+                  onChange: event => pickSessionProfile(event.target.value),
+                  children: profileOptions.map(row => jsx('option', {
+                    value: row.name,
+                    children: row.label
+                  }, row.name))
+                }),
                 jsxs('div', {
                   className: 'ink-model-combo',
                   children: [
