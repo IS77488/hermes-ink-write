@@ -1127,7 +1127,7 @@ def chat(body: dict = Body(...)) -> dict:
 #   章节摘要/第NNN章.md、全书概要.md、角色档案.md、世界观.md、金手指.md
 # 写作时可以把条目附加到对话，或导入项目成为可检索文件。
 
-REFERENCE_KINDS = ("章节摘要", "全书概要", "角色档案", "世界观", "金手指")
+REFERENCE_KINDS = ("章节摘要", "卷摘要", "全书概要", "角色档案", "世界观", "金手指")
 _JOBS: dict[str, dict] = {}
 _JOBS_LOCK = threading.Lock()
 
@@ -1219,7 +1219,7 @@ def _ref_root() -> Path:
 
 
 def _ref_kind(rel: str) -> str:
-    """五类素材：目录名优先，其次是文件名（全书概要.md 这类平铺文件）。"""
+    """六类素材：目录名优先，其次是文件名（全书概要.md 这类平铺文件）。"""
     head = rel.split("/")[0]
     if head in REFERENCE_KINDS:
         return head
@@ -1230,13 +1230,64 @@ def _ref_kind(rel: str) -> str:
     return "其他"
 
 
+_CN_DIGITS = {"零": 0, "一": 1, "二": 2, "三": 3, "四": 4, "五": 5,
+              "六": 6, "七": 7, "八": 8, "九": 9}
+
+
+def _cn_number(text: str) -> int:
+    """「十五」→ 15，「二十三」→ 23；不是数字返回 -1。"""
+    if not text:
+        return -1
+    text = text.strip()
+    if text.isdigit():
+        return int(text)
+    total, section = 0, 0
+    for ch in text:
+        if ch in _CN_DIGITS:
+            section = _CN_DIGITS[ch]
+        elif ch == "十":
+            section = (section or 1) * 10
+            total += section
+            section = 0
+        elif ch == "百":
+            section = (section or 1) * 100
+            total += section
+            section = 0
+        else:
+            return -1
+    return total + section
+
+
+def _ref_order(rel: str) -> tuple[int, int, str]:
+    """排序键：先按素材类型，再按里面的编号（第 9 章排在 第 10 章 前），最后按路径。
+
+    「第X卷」「第N章」里的中文数字必须按数值比，按字符串比会排成 一、七、三、九…
+    """
+    kind = _ref_kind(rel)
+    try:
+        rank = REFERENCE_KINDS.index(kind)
+    except ValueError:
+        rank = len(REFERENCE_KINDS)
+    stem = Path(rel).stem
+    num = -1
+    digit = re.search(r"(\d+)", stem)
+    if digit:
+        num = int(digit.group(1))
+    else:
+        cn = re.search(r"第([零一二三四五六七八九十百]+)[卷章]", stem)
+        if cn:
+            num = _cn_number(cn.group(1))
+    return (rank, num, rel)
+
+
 @router.get("/reference/list")
 def reference_list() -> dict:
     root = _ref_root()
     books = []
     for book_dir in sorted([d for d in root.iterdir() if d.is_dir()], key=lambda d: d.name):
         entries = []
-        for path in sorted(book_dir.rglob("*.md")):
+        for path in sorted(book_dir.rglob("*.md"), key=lambda p: _ref_order(
+                p.relative_to(book_dir).as_posix())):
             rel = path.relative_to(book_dir).as_posix()
             try:
                 text = path.read_text(encoding="utf-8", errors="replace")

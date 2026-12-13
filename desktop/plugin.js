@@ -1425,7 +1425,7 @@ function Workbench() {
                                 if (!byKind.has(entry.kind)) byKind.set(entry.kind, [])
                                 byKind.get(entry.kind).push(entry)
                               }
-                              const order = ['章节摘要', '全书概要', '角色档案', '世界观', '金手指', '其他']
+                              const order = ['章节摘要', '卷摘要', '全书概要', '角色档案', '世界观', '金手指', '其他']
                               const kinds = order.filter(kind => byKind.has(kind))
                                 .concat([...byKind.keys()].filter(kind => !order.includes(kind)))
                               const entryButton = entry => jsx('button', {
@@ -1433,6 +1433,14 @@ function Workbench() {
                                 'data-selected': refEntry && refEntry.book === bookItem.book && refEntry.path === entry.path ? 'true' : undefined,
                                 title: entry.path + ' · ' + entry.chars + ' 字',
                                 onClick: () => void openReference(bookItem.book, entry.path),
+                                style: {
+                                  display: 'flex', width: '100%', boxSizing: 'border-box',
+                                  alignItems: 'baseline', gap: '6px',
+                                  padding: '3px 8px', minHeight: '22px', lineHeight: '1.5',
+                                  border: 0, borderRadius: '5px', background: 'transparent',
+                                  color: 'inherit', textAlign: 'left', cursor: 'pointer',
+                                  font: '11.5px/1.5 inherit'
+                                },
                                 children: entry.title
                               }, bookItem.book + ':' + entry.path)
                               return jsxs('details', {
