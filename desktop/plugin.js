@@ -83,9 +83,10 @@ const OH_SKILLS = [
 const BOOK_SESSIONS_KEY = 'ink.book-sessions.v1'
 // 素材库是全局的，自己一条会话；用保留名，避免和真实书名撞。
 const REFERENCE_SESSION_KEY = '@reference'
-// 写作台会话默认建在 Muses（scribe）名下；右栏「智能体」下拉可以换成别的 profile。
+// 写作台会话默认跟随桌面端当前激活的智能体；右栏「智能体」下拉可以指定一个固定 profile，
+// 选择只记在本机 localStorage（换 profile 就换一条会话）。
 const SESSION_PROFILE_KEY = 'ink.session.profile'
-const DEFAULT_SESSION_PROFILE = 'scribe'
+const DEFAULT_SESSION_PROFILE = ''
 
 function loadBookSessions() {
   try { return JSON.parse(localStorage.getItem(BOOK_SESSIONS_KEY) || '{}') } catch (err) { return {} }
@@ -762,18 +763,18 @@ function Workbench() {
   }, [])
 
   const pickSessionProfile = useCallback(name => {
-    const next = (name || '').trim() || DEFAULT_SESSION_PROFILE
+    const next = (name || '').trim()
     setSessionProfile(next)
     try { localStorage.setItem(SESSION_PROFILE_KEY, next) } catch (err) { /* ignore */ }
   }, [])
 
   const profileOptions = useMemo(() => {
-    const rows = (profiles || []).map(item => {
+    const rows = [{ name: '', label: '跟随当前智能体' }].concat((profiles || []).map(item => {
       const meta = (item.ui_meta && item.ui_meta['hermes-bots']) || {}
       return { name: item.name, label: item.display_name || meta.title || item.name }
-    })
-    if (!rows.some(row => row.name === sessionProfile)) {
-      rows.unshift({ name: sessionProfile, label: sessionProfile })
+    }))
+    if (sessionProfile && !rows.some(row => row.name === sessionProfile)) {
+      rows.push({ name: sessionProfile, label: sessionProfile })
     }
     return rows
   }, [profiles, sessionProfile])
