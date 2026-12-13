@@ -722,8 +722,12 @@ function Workbench() {
 
   const attachReference = useCallback(() => {
     if (!refEntry) return
-    const block = '\n\n【参考】' + refEntry.book + ' / ' + refEntry.path + '\n' + refEntry.content.trim() + '\n'
+    // 只插一条引用，不把全文灌进输入框；需要原文时让 agent 自己去素材库取。
+    const ref = refEntry.book + '/' + refEntry.path
+    const block = '\n\n【参考素材】' + ref +
+      '\n（要原文时用 ink_workspace 工具 read，workspace="reference"，path="' + ref + '"，不要凭空引用）\n'
     setDraft(current => current + block)
+    setRefEntry(null)
   }, [refEntry])
 
   const importReference = useCallback(async () => {
