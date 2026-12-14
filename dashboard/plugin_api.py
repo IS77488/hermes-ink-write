@@ -215,7 +215,9 @@ def write_file(body: dict = Body(...)) -> dict:
         _ensure_agents(book)
         if target.suffix == ".md" and "正文" in rel_path.replace("\\", "/").split("/")[:-1]:
             # 写完一章就把它记到这本书的白板上（白板没装时 board_note 直接返回 False）
-            board_note(book.name, f"已写 {target.stem} · {len(re.findall(r'[\u4e00-\u9fa5]', content))} 字")
+            # 注意：3.11 的 f-string 表达式里不能出现反斜杠，所以先算好字数
+            han = len(re.findall(r"[\u4e00-\u9fa5]", content))
+            board_note(book.name, f"已写 {target.stem} · {han} 字")
     return {"ok": True, "path": _rel(base, target), "size": target.stat().st_size,
             "mtime": target.stat().st_mtime, "archived": archived,
             "chars": len(re.findall(r"[\u4e00-\u9fa5]", content))}
