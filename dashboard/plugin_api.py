@@ -49,6 +49,7 @@ WORKSPACES = ("novel",)
 TEXT_SUFFIXES = {".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".csv"}
 # 内部状态文件：磁盘上在，但文件树里不显示（人读的是它们的 .md 投影）
 INTERNAL_FILES = {
+    "AGENTS.md",
     "追踪/连续性.json", "追踪/章节摘要.json", "追踪/审校.json", "追踪/节奏.json",
     "追踪/灵感.json", "追踪/文风.json", "追踪/卷摘要.json",
 }
@@ -171,7 +172,7 @@ def tree(ws: str = Query("novel")) -> dict:
             if entry.name.startswith("."):
                 continue
             tail = "/".join(_rel(base, entry).split("/")[-2:])
-            if tail in INTERNAL_FILES:
+            if tail in INTERNAL_FILES or entry.name in INTERNAL_FILES:
                 continue
             if entry.is_dir():
                 out.append({"name": entry.name, "path": _rel(base, entry), "dir": True, "children": walk(entry, depth + 1)})
@@ -212,6 +213,9 @@ def write_file(body: dict = Body(...)) -> dict:
     book = _book_of(target, base)
     if book is not None:
         _ensure_agents(book)
+        if target.suffix == ".md" and "正文" in rel_path.replace("\\", "/").split("/")[:-1]:
+            # 写完一章就把它记到这本书的白板上（白板没装时 board_note 直接返回 False）
+            board_note(book.name, f"已写 {target.stem} · {len(re.findall(r'[\u4e00-\u9fa5]', content))} 字")
     return {"ok": True, "path": _rel(base, target), "size": target.stat().st_size,
             "mtime": target.stat().st_mtime, "archived": archived,
             "chars": len(re.findall(r"[\u4e00-\u9fa5]", content))}
@@ -368,6 +372,128 @@ def context_preview(ws: str = Query("novel"), book: str = Query(...), path: str 
     state = _load_state()
     folder = _book_dir(ws, book)
     return state.context_preview(folder, _book_rel(folder, path))
+
+
+# ── 白板：把 Whiteboard 的板子接进写作台 ──────────────────────────────────────
+# Whiteboard 是另一个桌面插件，板子的只读副本落在
+# <hermes home>[/profiles/<profile>]/plugin-data/whiteboard/boards/*.json。
+# 写作台只读这些副本：不改板子，列表 + 章节/便签摘要，点「打开白板」跳过去改。
+
+def _whiteboard_dir() -> Path | None:
+    home = _home()
+    profile = (os.environ.get("HERMES_PROFILE") or "").strip()
+    places: list[Path] = []
+    if profile:
+        places.append(home / "profiles" / profile / "plugin-data" / "whiteboard" / "boards")
+    places.append(home / "plugin-data" / "whiteboard" / "boards")
+    try:
+        places.extend(sorted(home.glob("profiles/*/plugin-data/whiteboard/boards")))
+    except OSError:
+        pass
+    for place in places:
+        if place.is_dir():
+            return place
+    return None
+
+
+def _board_digest(raw: dict) -> dict:
+    notes = raw.get("notes") or []
+    sections = raw.get("sections") or []
+    bucket: dict[str, list[str]] = {}
+    for note in notes:
+        bucket.setdefault(str(note.get("section") or ""), []).append(str(note.get("text") or ""))
+    return {
+        "id": raw.get("id"),
+        "name": raw.get("name") or "",
+        "layout": raw.get("layout"),
+        "sections": len(sections),
+        "notes": len(notes),
+        "updated": raw.get("updatedAt") or 0,
+        "sections_detail": [
+            {"title": s.get("title") or "", "notes": bucket.get(str(s.get("title") or ""), [])[:8]}
+            for s in sections
+        ],
+    }
+
+
+def whiteboards(book: str = "", limit: int = 20) -> list[dict]:
+    """Board digests, the ones whose name mentions this book first."""
+    folder = _whiteboard_dir()
+    if not folder:
+        return []
+    key = (book or "").strip().lower()
+    out: list[dict] = []
+    seen: set[str] = set()
+    for path in sorted(folder.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(raw, dict) or not raw.get("id") or str(raw.get("id")) in seen:
+            continue
+        seen.add(str(raw.get("id")))
+        digest = _board_digest(raw)
+        digest["match"] = bool(key) and key in digest["name"].lower()
+        out.append(digest)
+    out.sort(key=lambda b: (not b["match"], -int(b.get("updated") or 0)))
+    return out[:limit]
+
+
+def _board_context(boards: list[dict], limit: int = 1400) -> str:
+    """The board digest as writing reference text, kept inside a character budget."""
+    parts: list[str] = []
+    used = 0
+    for board in boards:
+        chunk = [f"【{board.get('name')}】"]
+        for section in board.get("sections_detail") or []:
+            lines = section.get("notes") or []
+            if lines:
+                chunk.append(f"- {section.get('title')}: " + "；".join(lines))
+        text = "\n".join(chunk)
+        if used + len(text) > limit:
+            break
+        parts.append(text)
+        used += len(text)
+    return "\n\n".join(parts)
+
+
+@router.get("/boards")
+def boards_list(book: str = Query("")) -> dict:
+    """这本书相关的白板（只读摘要），写作台右侧的「白板」面板用。"""
+    items = whiteboards(book)
+    # Whiteboard 是可选扩展：没装、或还没开「Chats can read my boards」，这里就是 available=false，
+    # 写作台据此把「白板」按钮整个藏起来。
+    return {"ok": True, "available": _whiteboard_dir() is not None, "boards": items,
+            "matched": sum(1 for b in items if b.get("match"))}
+
+
+def board_note(book: str, text: str, section: str = "") -> bool:
+    """写完一章：给这本书的白板追加一条进度便签。
+
+    走白板页面的 inbox（kind=edit），页面几秒内应用，不需要人点确认；没装白板就静默返回 False。
+    """
+    folder = _whiteboard_dir()
+    if folder is None:
+        return False
+    matched = [b for b in whiteboards(book) if b.get("match")]
+    if not matched:
+        return False
+    board = matched[0]
+    titles = [str(s.get("title") or "") for s in board.get("sections_detail") or []]
+    where = section if section in titles else (titles[-1] if titles else "")
+    body = " ".join(str(text or "").split())[:280]
+    if not where or not body:
+        return False
+    inbox = folder.parent / "inbox"
+    try:
+        inbox.mkdir(parents=True, exist_ok=True)
+        entry = {"id": f"w{uuid.uuid4().hex[:12]}", "kind": "edit", "at": time.time(),
+                 "board": board.get("id"), "notes": [{"section": where, "text": body}],
+                 "items": [], "links": [], "move": [], "remove": [], "name": None}
+        (inbox / f"{entry['id']}.json").write_text(json.dumps(entry, ensure_ascii=False), encoding="utf-8")
+        return True
+    except OSError:
+        return False
 
 
 def _dotenv() -> dict[str, str]:
@@ -1075,6 +1201,7 @@ def chat(body: dict = Body(...)) -> dict:
 
     ws = str(body.get("ws") or "novel")
     path = str(body.get("path") or "")
+    book_ref = str(body.get("book") or "") or (path.replace("\\", "/").split("/")[0] if path else "")
     context = ""
     if path:
         try:
@@ -1092,6 +1219,9 @@ def chat(body: dict = Body(...)) -> dict:
     )
     if context:
         system += f"\n\n当前打开的文件（{path}）：\n```\n{context}\n```"
+    board_text = _board_context([b for b in whiteboards(book_ref) if b.get("match")])
+    if board_text:
+        system += "\n\n写作参考（来自白板：人物关系、卷结构、伏笔，以它为准）：\n" + board_text
 
     base, key, model = _gateway()
     payload = json.dumps({
@@ -1288,6 +1418,8 @@ def reference_list() -> dict:
         entries = []
         for path in sorted(book_dir.rglob("*.md"), key=lambda p: _ref_order(
                 p.relative_to(book_dir).as_posix())):
+            if path.name in INTERNAL_FILES:
+                continue
             rel = path.relative_to(book_dir).as_posix()
             try:
                 text = path.read_text(encoding="utf-8", errors="replace")

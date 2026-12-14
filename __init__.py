@@ -35,6 +35,7 @@ PACKS = {
 }
 
 INTERNAL_FILES = {
+    "AGENTS.md",
     "追踪/连续性.json", "追踪/章节摘要.json", "追踪/审校.json", "追踪/节奏.json",
     "追踪/灵感.json", "追踪/文风.json", "追踪/卷摘要.json",
 }
@@ -125,7 +126,7 @@ def _tree(base: Path, node: Path, depth: int = 0) -> list[dict]:
             continue
         rel_path = entry.relative_to(base).as_posix()
         tail = "/".join(rel_path.split("/")[-2:])
-        if tail in INTERNAL_FILES:
+        if tail in INTERNAL_FILES or entry.name in INTERNAL_FILES:
             continue
         if entry.is_dir():
             out.append({"name": entry.name, "path": entry.relative_to(base).as_posix(),
@@ -496,6 +497,58 @@ def _pre_llm_call(session_id: str = "", user_message: str = "", **kwargs):
     return {"context": "\n\n".join(parts)} if parts else None
 
 
+def _note_board(book: str, text: str) -> None:
+    """写完正文就往这本书的白板记一条：直接投一条 kind=edit 的 inbox 消息。
+
+    自包含实现（只依赖 json/时间/文件系统），白板没装、或板名里没有书名就静默跳过——
+    白板是可选扩展，任何问题都不该影响写作。
+    """
+    try:
+        import os
+        import time
+        import uuid
+
+        home = Path(os.environ.get("HERMES_HOME") or (Path.home() / "AppData" / "Local" / "hermes"))
+        profile = (os.environ.get("HERMES_PROFILE") or "").strip()
+        places = []
+        if profile:
+            places.append(home / "profiles" / profile / "plugin-data" / "whiteboard" / "boards")
+        places.append(home / "plugin-data" / "whiteboard" / "boards")
+        places.extend(sorted(home.glob("profiles/*/plugin-data/whiteboard/boards")))
+        folder = next((p for p in places if p.is_dir()), None)
+        if folder is None:
+            return
+
+        key = (book or "").strip().lower()
+        pick = None
+        for path in sorted(folder.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(raw, dict) or not raw.get("id"):
+                continue
+            if key and key in str(raw.get("name") or "").lower():
+                pick = raw
+                break
+        if pick is None:
+            return
+        titles = [str(s.get("title") or "") for s in (pick.get("sections") or []) if isinstance(s, dict)]
+        if not titles:
+            return
+
+        inbox = folder.parent / "inbox"
+        inbox.mkdir(parents=True, exist_ok=True)
+        entry = {
+            "id": f"w{uuid.uuid4().hex[:12]}", "kind": "edit", "at": time.time(),
+            "board": pick.get("id"), "notes": [{"section": titles[-1], "text": " ".join(text.split())[:280]}],
+            "items": [], "links": [], "move": [], "remove": [], "name": None,
+        }
+        (inbox / f"{entry['id']}.json").write_text(json.dumps(entry, ensure_ascii=False), encoding="utf-8")
+    except Exception:  # noqa: BLE001
+        return
+
+
 def _post_tool_call(tool_name: str = "", args=None, result=None, task_id: str = "", **kwargs):
     """Remember prose writes so the next turn can remind about the tracking files."""
     if tool_name != "ink_workspace" or not isinstance(args, dict):
@@ -505,6 +558,9 @@ def _post_tool_call(tool_name: str = "", args=None, result=None, task_id: str = 
     path = str(args.get("path") or "")
     if path.startswith("正文/"):
         _pending_tracking[task_id or ""] = path
+        parts = path.replace("\\", "/").split("/")
+        if len(parts) >= 2:
+            _note_board(parts[0], f"已写 {parts[-1].rsplit('.', 1)[0]}")
     return None
 
 

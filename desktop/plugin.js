@@ -219,7 +219,8 @@ const TOOL_ITEMS = [
   { kind: 'usage', label: '成本', title: '这本书的 token 用量与估算费用' },
   { kind: 'volume', label: '卷摘要', title: '把若干章摘要压成卷摘要' },
   { kind: 'ideas', label: '灵感', title: '灵感库：记一条、标记已用/弃用' },
-  { kind: 'style', label: '文风', title: '从已完稿章节提炼文风指纹' }
+  { kind: 'style', label: '文风', title: '从已完稿章节提炼文风指纹' },
+  { kind: 'boards', label: '白板', title: '这本书的白板：人物关系、卷结构、伏笔（只读摘要）' }
 ]
 const DEFAULT_TOOL_PINS = ['ctx', 'hist', 'review', 'pacing']
 
@@ -232,6 +233,7 @@ const PANEL_TITLES = {
   volume: '卷摘要',
   ideas: '灵感库',
   style: '文风指纹',
+  boards: '白板',
   tools: '自定义按钮'
 }
 
@@ -418,6 +420,18 @@ function Workbench() {
     try { return localStorage.getItem('ink.audit.model') || '' } catch (err) { return '' }
   })
   const [auxModels, setAuxModels] = useState([])
+  // 「白板」是可选的扩展：只有装了 Whiteboard 插件、且板子数据可见时才出现这个按钮。
+  const [boardsReady, setBoardsReady] = useState(false)
+  useEffect(() => {
+    let alive = true
+    void (async () => {
+      try {
+        const data = await api('/boards')
+        if (alive) setBoardsReady(Boolean(data && data.available))
+      } catch (err) { /* 没装白板：当作没有这个扩展 */ }
+    })()
+    return () => { alive = false }
+  }, [])
 
   useEffect(() => {
     let alive = true
@@ -531,7 +545,10 @@ function Workbench() {
     setBusy(true)
     try {
       const tree = await api(`/tree?ws=${workspace}`)
-      setFiles(flatten(tree.entries))
+      // AGENTS.md 是插件写给 agent 的说明书，不属于用户文件树
+      const prune = nodes => (nodes || []).filter(node => node.name !== 'AGENTS.md')
+        .map(node => (node.children ? { ...node, children: prune(node.children) } : node))
+      setFiles(flatten(prune(tree.entries)))
       rootRef2.current = tree.root || ''
       const found = (tree.entries || []).filter(entry => entry.dir).map(entry => entry.name)
       setBooks(found)
@@ -699,6 +716,10 @@ function Workbench() {
     setRefBusy(true)
     try {
       const data = await api('/reference/list')
+      // AGENTS.md 是插件写给 agent 的说明书，素材库里不该露出来
+      if (data && Array.isArray(data.books)) {
+        data.books = data.books.map(book => ({ ...book, entries: (book.entries || []).filter(entry => entry.title !== 'AGENTS') }))
+      }
       setReference(data)
     } catch (err) {
       setError('参考库读取失败：' + String(err.message || err))
@@ -1002,6 +1023,8 @@ function Workbench() {
         data = await api('/ideas' + base + '&chapter=' + chapterNo(selected))
       } else if (kind === 'style') {
         data = await api('/style' + base)
+      } else if (kind === 'boards') {
+        data = await api('/boards' + base)
       } else {
         data = await api('/context' + base + '&path=' + encodeURIComponent(selected || ''))
       }
@@ -1920,6 +1943,25 @@ function Workbench() {
                                 ] })
                               ]
                             }, row.id))
+                      ] })
+                    : null,
+                  panel.kind === 'boards' && !panel.loading && !panel.error
+                    ? jsxs('div', { children: [
+                        jsx('div', { className: 'ink-ctx-line', children: '只读摘要 · 在「白板」页改，写作时按它走' }),
+                        (panel.data && panel.data.boards && panel.data.boards.length)
+                          ? jsxs('div', { children: ((panel.data && panel.data.boards) || []).map(board =>
+                              jsxs('div', { className: 'ink-ctx-line', key: board.id, children: [
+                                jsxs('div', { children: [
+                                  jsx('strong', { children: board.name }),
+                                  jsx('span', { children: '　' + (board.sections || 0) + ' 段 · ' + (board.notes || 0) + ' 条' + (board.match ? ' · 本书' : '') })
+                                ] }),
+                                ...((board.sections_detail || []).slice(0, 4).map(section =>
+                                  jsx('div', { children: '· ' + section.title + '：' + ((section.notes || []).slice(0, 3).join('；') || '（空）') }, section.title)
+                                )),
+                                jsx('button', { type: 'button', className: 'ink-ctx-run', onClick: () => host.navigate('/whiteboard'), children: '打开白板' }, 'open')
+                              ] }, board.id)
+                            ) })
+                          : jsx('div', { className: 'ink-ctx-line', children: '还没有白板。让我在建板时把书名写进板名，这里就会自动认出来。' })
                       ] })
                     : null,
                   !panel.loading && !panel.error && panel.kind === 'style'

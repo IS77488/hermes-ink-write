@@ -125,6 +125,47 @@ canvas, so it is not plain Markdown and is more expensive to wire up than the ot
 **Contributions welcome.** Please bring your own implementation rather than copying upstream files wholesale —
 see the license section below.
 
+## Optional extension: Whiteboard
+
+Upstream: [Adolanium/hermes-whiteboard](https://github.com/Adolanium/hermes-whiteboard) (MIT) — the Hermes
+Desktop whiteboard plugin (route / columns / map layouts).
+
+**Both extensions below are optional.** Without Whiteboard the workbench behaves exactly as before: no
+button, no write-back, no errors.
+
+### Prerequisites
+
+1. Install Whiteboard: `hermes plugins install whiteboard` (or from Hermes Market).
+2. Open the Whiteboard page → Settings → turn on **Chats can read my boards** (off by default; without it
+   the workbench cannot see any board).
+3. Put the book title in the board name (e.g. "Some Book · Characters"). The workbench matches boards by
+   name, so that is how it knows which boards belong to the open book.
+
+### Extension 1: board → writing (reference)
+
+- Workbench toolbar → "More" → **白板 / Boards**: lists this book's boards with "N sections · M notes" and
+  the first few notes per section, plus an "Open Whiteboard" button.
+- When you write through the workbench chat, the matched boards' notes are appended to the system prompt as
+  "写作参考（来自白板…）" (capped at 1400 characters), so a change made on the board applies on the next turn.
+- Read-only: the workbench never edits board content.
+
+### Extension 2: writing → board (automatic write-back)
+
+- Every finished chapter — saved in the workbench as `正文/第N章.md`, or written by the agent through
+  `ink_workspace write` — appends a progress note ("已写 第N章 · M 字") to the **last section** of that
+  book's board.
+- It is delivered as a `kind=edit` message in the Whiteboard page's inbox, so it lands in seconds with no
+  accept step.
+- Without Whiteboard, or when no board name matches the book, it is skipped silently.
+
+### Where the code lives (easy to remove)
+
+| File | What |
+|---|---|
+| `dashboard/plugin_api.py` | `_whiteboard_dir / whiteboards / _board_context / board_note`, route `GET /boards`, the `/chat` injection, the write-back in `PUT /file` |
+| `__init__.py` | `_note_board()`, hooked into `post_tool_call` for agent writes |
+| `desktop/plugin.js` | the "白板" button and its panel branch (search `boardsReady`) |
+
 ## License
 
 MIT, see [LICENSE](LICENSE). The original workbench design and novel skill pack come from

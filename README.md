@@ -117,6 +117,43 @@ API key 只在服务端读取，不下发到页面。未选择辅助模型时回
 
 **欢迎补充。** 提 PR 时请只带自己的实现，不要直接把上游文件整包拷进来 —— 见下面许可一节。
 
+## 可选扩展：接 Whiteboard
+
+上游项目：[Adolanium/hermes-whiteboard](https://github.com/Adolanium/hermes-whiteboard)（MIT）——
+Hermes Desktop 的白板插件，板子有路线图 / 分栏 / 发散图三种排布。
+
+**这一节写的两个扩展都是可选的**：没装白板时，写作台完全照常工作，只是没有「白板」按钮、不会回写。
+
+### 前提
+
+1. 装 Whiteboard 插件：`hermes plugins install whiteboard`（或在 Hermes Market 里装）。
+2. 打开白板页 → 设置 → 打开 **Chats can read my boards**（默认关着，不开这一步写作台读不到板子）。
+3. 建板时**把书名写进板名**，例如「某某书 · 人物关系」。写作台按板名是否包含书名来认「这本书的板子」。
+
+### 扩展一：白板 → 写作（参考与查看）
+
+- 写作台工具栏「更多」→「白板」：列出本书的板子，显示「N 段 · M 条」和每段前几条便签，底部「打开白板」跳过去改。
+- 用写作台对话写作时，匹配板子的便签会拼成「写作参考（来自白板…）」塞进 system prompt（上限 1400 字）。
+  你在板上改的设定、关系、伏笔，下一轮对话就生效。
+- 只读：写作台不改板子内容，只读它。
+
+### 扩展二：写作 → 白板（写完自动回写）
+
+- 每写完一章——`正文/第N章.md` 在写作台里保存，或 agent 通过 `ink_workspace write` 落盘——
+  自动往这本书的板子**最后一个分区**追加一条进度便签：「已写 第N章 · M 字」。
+- 实现方式是直接往白板页面的 inbox 投一条 `kind=edit` 消息，页面几秒内应用，**不需要点接受**。
+- 白板没装、或板名不含书名，就静默跳过，不会报错。
+
+### 代码位置（便于单独摘除）
+
+| 位置 | 内容 |
+|---|---|
+| `dashboard/plugin_api.py` | `_whiteboard_dir / whiteboards / _board_context / board_note`、路由 `GET /boards`、`/chat` 里的注入、`PUT /file` 保存后的回写 |
+| `__init__.py` | `_note_board()`，挂在 `post_tool_call` 钩子上（agent 写正文时触发） |
+| `desktop/plugin.js` | 「白板」按钮 + 面板分支（搜 `boardsReady`） |
+
+三处都集中在几个函数里，删掉不影响写作台其余功能。
+
 ## 许可
 
 MIT，见 [LICENSE](LICENSE)。工作台原始设计与小说技能包来自上游项目（MIT，`b920a75afe`），版权归其作者。
