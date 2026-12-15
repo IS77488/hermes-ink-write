@@ -13,7 +13,10 @@
 
 | 路径 | 来源 | 许可 |
 |---|---|---|
-| `plugin.yaml` `__init__.py` `oh_state.py` | 本仓库编写 | MIT |
+| `plugin.yaml` `__init__.py` `ink_state.py` | 本仓库编写 | MIT |
+| `ink_files.py` `ink_boards.py` | 本仓库编写，统一文件操作与可选白板适配 | MIT |
+| `scripts/build-css.py` `scripts/package-local.py` `requirements-dev.txt` | 本仓库编写，生成内嵌样式、测试包和开发环境 | MIT |
+| `docs/hermes-guide.md` | 本仓库编写，离线自检与写作约定 | MIT |
 | `dashboard/plugin_api.py` | 本仓库编写 | MIT |
 | `desktop/plugin.js` `desktop/workbench.css` | 本仓库编写（布局参考上游设计，未复制代码） | MIT |
 | `tests/` | 本仓库编写 | MIT |
@@ -26,8 +29,8 @@
 
 | 项目 | 许可 | 借鉴的概念 | 本仓库的实现位置 |
 |---|---|---|---|
-| `Narcooo/inkos` | AGPL-3.0 | ① 每章写完结算状态；② 审校只产出 observations、不判通过/失败；③ token 估算口径 | `oh_state.py`（四表 + 状态机）、`dashboard/plugin_api.py` 的 `/review`、`oh_state.py::estimate_tokens` |
-| `redmaplewww/novel-ai-agent` | 无 LICENSE | 反例：整体覆写多个 JSON 会吃掉用户改动 → 改为只追加 + 状态流转；「约束与描述分离」的注入集思路 | `oh_state.py` 的追加式写入、`/context` 的注入集组装 |
+| `Narcooo/inkos` | AGPL-3.0 | ① 每章写完结算状态；② 审校只产出 observations、不判通过/失败；③ token 估算口径 | `ink_state.py`（四表 + 状态机）、`dashboard/plugin_api.py` 的 `/review`、`ink_state.py::estimate_tokens` |
+| `redmaplewww/novel-ai-agent` | 无 LICENSE | 反例：整体覆写多个 JSON 会吃掉用户改动 → 改为只追加 + 状态流转；「约束与描述分离」的注入集思路 | `ink_state.py` 的追加式写入、`/context` 的注入集组装 |
 
 **概念本身不受著作权保护**，受保护的是具体表达（代码文本）。上表登记的是设计取向，
 实现是本仓库独立写的：四表结构、状态机取值、observations 的字段名与分组方式、

@@ -75,7 +75,10 @@ def main() -> int:
         ("provides_hooks", sorted(declared["provides_hooks"]) == sorted(ctx.hooks),
          f"declared={declared['provides_hooks']} registered={ctx.hooks}"),
         ("commands", bool(ctx.commands), f"registered={ctx.commands}"),
-        ("skills", len(ctx.skills) > 0, f"count={len(ctx.skills)}"),
+        ("14 个小说包技能", len(set(ctx.skills)) == len(ctx.skills) == 14, f"count={len(ctx.skills)}"),
+        ("桌面入口", all((PLUGIN_DIR / rel).is_file() for rel in
+                       ("desktop/plugin.js", "desktop/workbench.css", "dashboard/manifest.json",
+                        "dashboard/plugin_api.py", "assets/AGENTS.template.md")), "缺少运行文件"),
     ]
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -122,8 +125,10 @@ def main() -> int:
         legacy = root / "novel" / "测试书" / "AGENTS.md"
         legacy.write_text("# 老约定\n用户自己写的\n", encoding="utf-8")
         plugin.ink_workspace({"action": "list"})
+        checks.append(("列目录不改老书", legacy.read_text(encoding="utf-8") == "# 老约定\n用户自己写的\n", ""))
+        plugin.ink_workspace({"action": "write", "path": "测试书/大纲/总纲.md", "content": "大纲"})
         text = legacy.read_text(encoding="utf-8")
-        checks.append(("AGENTS.md 老书追加", plugin.AGENTS_MARKER in text and "用户自己写的" in text,
+        checks.append(("AGENTS.md 老书追加", plugin._state_module().files.AGENTS_MARKER in text and "用户自己写的" in text,
                        text[:80].replace("\n", " ")))
 
         idea = json.loads(plugin.ink_workspace({
@@ -136,6 +141,29 @@ def main() -> int:
         plugin.ink_workspace({"action": "write", "path": "测试书/正文/第001章.md", "content": "# 第一章\n第二版。"})
         versions = list((root / "novel" / "测试书" / "正文" / ".versions").glob("*.md"))
         checks.append(("正文 version archive", len(versions) == 1, str([p.name for p in versions])))
+
+        def call(action, **params):
+            return json.loads(plugin.ink_workspace({"action": action, "book": "测试书", **params}))
+
+        path = "正文/第001章.md"
+        latest = call("read", path=path)
+        conflict = call("write", path=path, expected_revision=read.get("revision"), content="旧版本强写")
+        checks.append(("旧稿冲突拦截", "error" in conflict and call("read", path=path) == latest, str(conflict)))
+        duplicate = call("write", path=path, expected_revision="", content="重新创建")
+        checks.append(("同名文件保护", "error" in duplicate, str(duplicate)))
+        unchanged = call("write", path=path, expected_revision=latest.get("revision"), content=latest["content"])
+        checks.append(("重复保存无归档", unchanged.get("changed") is False and not unchanged.get("archived"),
+                       str(unchanged)))
+        params = {"pattern": "第二版", "glob": "正文/*.md", "replacement": "第三版"}
+        preview = call("replace", **params)
+        checks.append(("替换预览不写盘", preview.get("files_changed") == 1 and preview.get("dry_run")
+                       and call("read", path=path) == latest, str(preview)))
+        result = call("replace", dry_run=False, **params)
+        checks.append(("批量替换归档", result.get("hits") == 1 and result["files"][0].get("archived")
+                       and "第三版" in call("read", path=path)["content"], str(result)))
+        checks.append(("搜索不含旧稿", call("search", pattern="第二版").get("hits") == 0, "匹配了旧稿"))
+        checks.append(("追踪投影保护", "error" in call("write", path="追踪/连续性.md", content="覆盖"),
+                       "投影不应允许直接修改"))
 
     failed = 0
     for name, ok, detail in checks:

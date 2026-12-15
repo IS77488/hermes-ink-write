@@ -2,49 +2,52 @@
 
 **简体中文** · [English](README.en.md)
 
-给 [Hermes Agent](https://github.com/NousResearch/hermes-agent) 桌面端用的**长篇小说**写作插件：文件树 + Markdown 编辑器 + 直接对话 Hermes，把「写完一章之后的状态结算」做成可追溯的账本，而不是靠上下文记忆。
+Ink 是 [Hermes Agent](https://github.com/NousResearch/hermes-agent) 桌面端的长篇小说写作插件。左侧管理书目、章节与素材，中间编辑 Markdown，右侧与 Hermes 对话。写完一章后，用连续性账本和摘要记录发生了什么，方便下一章接着写。
 
-仓库：`hermes-ink-write`　·　插件 id：`ink`　·　许可：MIT
+**0.9.5-rc.2 本地候选版** · 插件 ID `ink` · MIT · [给 Hermes 的使用说明](docs/hermes-guide.md) · [更新记录](CHANGELOG.md)
 
-> **实际实现的范围：只有长篇小说。**
-> 上游项目的四个工作区里，本插件只做完了小说这一个；短剧、互动游戏、视频解说
-> 三个工作区**没有实现**，只在代码与文档里留了接入位置（见[预留窗口](#预留窗口另外三个工作区)）。
-> 它们不是「待优化」，是「还没做」——对应技能包原样放在 `skills/_reserved/`，未注册、无界面，
-> 欢迎自行拓展或提交 PR。
+### 第一次试写
 
-![工作台：品牌条 · 文件树 · 编辑器 · 右侧对话栏](assets/screenshot-workbench.png)
+1. 通过下方安装步骤加载插件。已有离线包时，先在解压后的 `ink` 目录运行 `python -I -B tests/selftest.py`，无需联网。
+2. 进入「写作台」，用「＋」新建测试书，填好总纲。点「新建章节」输入标题，自动生成 `正文/第001章.md`。
+3. 编辑后用 `Ctrl+S` 或 `⌘S` 保存。切换文件会在窗口内保留草稿，刷新或退出前务必保存所有带圆点的文件。
+4. 如果 Hermes 同时改了正文，先比较磁盘稿和草稿。可把草稿另存到 `草稿/`，再决定保留哪份。用「历史」查看差异或恢复旧稿。
 
-脱胎于 [上游项目](https://github.com/zenstory-ai/oh-story-dsh)（MIT，技能包取自 `b920a75afe`），沿用其小说工作台的布局与技能包，现已发展为独立项目：在连续性账本、审校、节奏、文风、卷摘要、版本历史与成本统计之外，另有大量扩充。
+> 当前只实现小说工作台。短剧、互动游戏和视频解说位于 `skills/_reserved/`，保留源码，未注册。详见[预留窗口](#预留窗口另外三个工作区)。
+
+![写作台布局示意，截图来自早期版本](assets/screenshot-workbench.png)
+
+原始布局及技能包来自 [上游项目](https://github.com/zenstory-ai/oh-story-dsh)（MIT，提交 `b920a75afe`）。
 
 ## 已实现（小说）
 
 | 功能 | 说明 |
 |---|---|
-| 文件树 | 按 `大纲 / 正文 / 设定 / 追踪 / 素材` 组织；`AGENTS.md` 与 `追踪/*.json` 自动隐藏（人读 `.md` 投影） |
-| 编辑器 | 预览 / 源码双栏，字数统计，保存时自动归档旧版到 `正文/.versions/` |
-| 版本历史 | 列版本、行级 diff、一键恢复（恢复前先把当前版再归档一次） |
+| 文件树 | 按目录、章号或标题筛选。目录与对话栏可收起，窄窗口可切换单栏 |
+| 编辑器 | 支持新建章节、源码与预览切换、汉字数统计、上下章导航和未保存稿件定位。单文件上限 2 MiB |
+| 版本历史 | 改动正文时归档非空旧稿到同目录 `.versions/`，每篇保留 30 份。支持行级差异与恢复 |
+| 素材库 | 参考书独立会话，导入时保留来源书名和分类路径。重复导入不会覆盖项目里的修改 |
 | 连续性账本 | 伏笔 / 持有物 / 承诺 / 事实四表，状态机流转（`planted→resolved`、`held→lost`、`open→fulfilled`） |
 | 审校 | 正文 + 账本 + 本章细纲 + 前情提要 → 一次模型调用产出 observations（含原句证据）与细纲偏差；按连续性/人物/文风/节奏分组，只记问题不判通过 |
-| 节奏 | 七维打分（张力 / 情绪 / 信息密度 / 速度 / 基调 / 钩子），四条纯规则告警（平淡谷、高潮过载、情绪单调、钩子缺失） |
+| 节奏 | 张力、情绪、信息密度评分，附速度、基调与钩子判断。四条纯规则告警（平淡谷、高潮过载、情绪单调、钩子缺失） |
 | 文风 | 抽取文风指纹与角色语气样本，供后续章节对齐 |
 | 卷摘要 | 基于章节摘要生成卷级前情提要，插到 `前情提要.md` 顶部 |
 | 灵感库 | 点子池，可标记已用 / 弃用 / 落到第几章 |
 | 成本 | 按会话读 `state.db`，统计调用次数与 token |
 | 辅助模型 | 审校 / 节奏 / 文风 / 卷摘要可单独选 provider 与模型（直连 provider，绕开网关） |
-| 删除 | 书名旁的 🗑 删整本书（连同目录）；打开某个文件后，编辑器工具栏出现「删除」删这个文件（含历史版本）。都有二次确认 |
+| 删除 | 书名旁的删除按钮会移除整本书。编辑器「更多 → 删除当前文件」会连同历史版本一起删除。两项都需要确认 |
 | 每本书独立会话 | 首次选中该书时创建，标题 `写作台·<书名>`，切书即切上下文 |
 
 ## 安装
 
+需要 Hermes ≥ 0.23.6。本地候选版按[离线测试说明](docs/hermes-guide.md)加载。下列命令用于从 GitHub 全新安装远端版本，已有安装时先备份插件、保存草稿并安排重启。
+
 ```bash
 git clone https://github.com/IS77488/hermes-ink-write.git "$HOME/.hermes/plugins/ink"
-# Windows: %LOCALAPPDATA%\hermes\plugins\ink
-
 hermes plugins enable ink
-hermes gateway run --replace        # 改过路由必须重启网关才会挂载
 ```
 
-桌面端侧栏出现「写作台」。要求 Hermes ≥ 0.23.6。
+Windows 默认位置为 `%LOCALAPPDATA%\hermes\plugins\ink`。按宿主的启动方式重启加载插件的网关或面板服务，再刷新桌面窗口，在侧栏打开「写作台」。
 
 ## 数据
 
@@ -58,12 +61,17 @@ ink-workspaces/novel/我的书/
     ├── 连续性.json     四表账本（权威，只追加）
     ├── 章节摘要.json
     ├── 审校.json  节奏.json  文风.json  灵感.json  卷摘要.json
-    └── *.md            上面这些的 Markdown 投影（给人看）
+    ├── 上下文.md       作者备注（可选，可编辑）
+    └── 其他生成的 .md   账本、前情提要、审校、节奏、文风、灵感
 ```
 
 原则：**JSON 是权威，MD 是投影**。agent 不手改 JSON，只经 `ink_workspace` 工具的 `track` / `summary` / `idea` 动作写。
 
+全局参考库在 `~/Documents/ink-workspaces/_reference/`。列目录不会修改旧书。写入当前书时会补充缺少的 `AGENTS.md` 约定，已有自定义内容会保留。
+
 ## 工具与命令
+
+传 `book` 可限定书目。新建文件用 `expected_revision=""`，修改前先 `read`，再传回读取到的 `revision` 作为 `expected_revision`。批量替换默认只预览，指定书目与 `glob="正文/*.md"` 后核对命中范围。历史和自动投影不会被批量替换。
 
 - 工具 `ink_workspace`：`list` `read` `write` `search` `replace` `track` `summary` `idea`
 - 命令 `/story`
@@ -72,20 +80,18 @@ ink-workspaces/novel/我的书/
 ## 配置
 
 辅助模型读 `~/.hermes/config.yaml` 的 `providers` 段（`base_url` / `model` / `key_env` / `api_key`）。
-API key 只在服务端读取，不下发到页面。未选择辅助模型时回退网关默认模型。
+API key 只在服务端读取，不下发到页面。未选择辅助模型时使用网关默认模型。指定服务失败会提示手动重试，避免向其他服务重复提交。
 
 ## 安全边界
-
-它做了什么、没做什么：
 
 | 行为 | 说明 |
 |---|---|
 | 只监听本机 | 面板 API 挂在 Hermes 网关的 `/api/plugins/ink/*`，网关默认只听 `127.0.0.1`，且需登录会话 |
 | 文件读写范围 | 工作区固定为 `~/Documents/ink-workspaces/`；`_safe()` 用 `resolve()` + 父目录判断，越界直接 400 |
-| 目录浏览 | `/browse`（素材导入用）从 `~/Documents` 起步，`relative_to(home)` 失败就退回起点，出不了用户主目录 |
-| 钩子 | 注册 `pre_llm_call` / `post_tool_call`：前者只做工作区上下文注入，后者只在写文件后刷新账本，不修改模型输出、不拦截工具 |
+| 目录浏览 | 素材选择器默认从文档目录开始，可列出当前账户有权读取的其他目录和盘符中的文件名 |
+| 钩子 | 按当前会话目录补充本书上下文。正文写入成功且有变化时提醒核对账本，并可向白板发送进度 |
 | 模型调用 | 对话与辅助模型都由**服务端**发起；API key 从 `config.yaml` 读取，页面拿不到。辅助模型只连你自己配置的 `base_url` |
-| 文稿去向 | 只发给你配置的模型 API，插件本身不上传任何内容 |
+| 文稿去向 | 使用对话、审校、节奏、文风、卷摘要和素材拆解时，相关文本可能发往所配置的模型服务并产生费用 |
 
 ## 预留窗口：另外三个工作区
 
@@ -148,11 +154,10 @@ Hermes Desktop 的白板插件，板子有路线图 / 分栏 / 发散图三种�
 
 | 位置 | 内容 |
 |---|---|
-| `dashboard/plugin_api.py` | `_whiteboard_dir / whiteboards / _board_context / board_note`、路由 `GET /boards`、`/chat` 里的注入、`PUT /file` 保存后的回写 |
-| `__init__.py` | `_note_board()`，挂在 `post_tool_call` 钩子上（agent 写正文时触发） |
+| `ink_boards.py` | 按当前 profile 读取快照，生成摘要，向最近更新的匹配板发送进度 |
+| `dashboard/plugin_api.py` | `GET /boards`、兼容接口 `/chat` 和 `PUT /file` 保存后的回写 |
+| `__init__.py` | 写作上下文与智能体写入完成钩子 |
 | `desktop/plugin.js` | 「白板」按钮 + 面板分支（搜 `boardsReady`） |
-
-三处都集中在几个函数里，删掉不影响写作台其余功能。
 
 ## 许可
 

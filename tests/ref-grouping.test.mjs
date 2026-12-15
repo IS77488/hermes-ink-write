@@ -1,22 +1,6 @@
-// 素材库分组的纯逻辑校验：镜像 desktop/plugin.js 的 chapterNoOf / chunkChapters。
-// 跑法：node tests/ref-grouping.test.mjs
-function chapterNoOf(title) {
-  const m = /第0*(\d+)章/.exec(title || '')
-  return m ? Number(m[1]) : 0
-}
+import { loadDesktop } from './desktop-loader.mjs'
 
-function chunkChapters(entries) {
-  const buckets = new Map()
-  for (const entry of entries) {
-    const n = chapterNoOf(entry.title)
-    const start = n ? Math.floor((n - 1) / 100) * 100 + 1 : 0
-    if (!buckets.has(start)) buckets.set(start, [])
-    buckets.get(start).push(entry)
-  }
-  return [...buckets.entries()]
-    .sort((a, b) => a[0] - b[0])
-    .map(([start, rows]) => [start ? `第 ${start}–${start + 99} 章` : '未编号', rows])
-}
+const { chapterNoOf, chunkChapters } = loadDesktop()
 
 const cases = []
 const eq = (name, got, want) => cases.push({ name, ok: JSON.stringify(got) === JSON.stringify(want), got, want })

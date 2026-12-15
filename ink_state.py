@@ -3,19 +3,32 @@
 设计取自两个开源项目的共同结论：**一章写完必须结算状态，否则长篇必崩**。
 - 权威是 JSON（机器读写、可校验）：``追踪/连续性.json``、``追踪/章节摘要.json``
 - 投影是 markdown（人读、agent 读）：``追踪/连续性.md``、``追踪/前情提要.md``
-- agent 不手改 JSON，只通过 ``ink_state_workspace`` 的 ``track`` / ``summary`` 动作写
+- agent 不手改 JSON，只通过 ``ink_workspace`` 的 ``track`` / ``summary`` 动作写
 
 JSON 只做「追加 + 状态流转」，不做整体覆写；写盘用 tmp + os.replace。
 """
 
 from __future__ import annotations
 
+import importlib.util
 import json
-import os
 import re
 import time
 from pathlib import Path
 from typing import Any
+
+
+def _sibling(name: str):
+    """Hermes 按路径载入插件与面板，不能假定根目录在 sys.path 中。"""
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(name + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+files = _sibling("ink_files")
+boards = _sibling("ink_boards")
+archive_version = files.archive_version
 
 CONTINUITY_JSON = "追踪/连续性.json"
 SUMMARIES_JSON = "追踪/章节摘要.json"
@@ -30,7 +43,7 @@ STYLE_JSON = "追踪/文风.json"
 STYLE_MD = "追踪/文风.md"
 VOLUME_JSON = "追踪/卷摘要.json"
 REVIEW_JSON = "追踪/审校.json"
-ARCHIVE_DIR = ".versions"
+ARCHIVE_DIR = files.ARCHIVE_DIR
 
 KINDS = ("foreshadow", "possession", "promise", "fact")
 FORESHADOW_STATUS = ("planted", "resolved", "dropped")
@@ -51,22 +64,23 @@ def _empty_summaries() -> dict[str, Any]:
 
 def _read_json(path: Path, factory) -> dict[str, Any]:
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
         return factory()
-    if not isinstance(data, dict):
-        return factory()
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"无法读取追踪文件 {path.name}，请检查原文件，已停止更新") from exc
     base = factory()
-    for key, value in data.items():
-        base[key] = value
-    return base
+    if not isinstance(data, dict) or any(
+        isinstance(default, list) and (not isinstance(data[key], list)
+                                       or any(not isinstance(row, dict) for row in data[key]))
+        for key, default in base.items() if key in data
+    ):
+        raise ValueError(f"追踪文件 {path.name} 格式不正确，已停止更新")
+    return {**base, **data}
 
 
 def _write_json(path: Path, data: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, path)
+    files.write_if_changed(path, json.dumps(data, ensure_ascii=False, indent=2))
 
 
 def load_continuity(book: Path) -> dict[str, Any]:
@@ -95,8 +109,12 @@ def estimate_tokens(text: str) -> int:
 def _chapter_no(value: Any) -> int:
     if isinstance(value, int):
         return value
-    match = re.search(r"\d+", str(value or ""))
-    return int(match.group(0)) if match else 0
+    text = str(value or "")
+    chapter = re.search(r"第\s*(\d+)\s*章", text)
+    if chapter:
+        return int(chapter[1])
+    match = re.search(r"\d+", text)
+    return int(match[0]) if match else 0
 
 
 def next_id(items: list[dict[str, Any]], prefix: str) -> str:
@@ -143,11 +161,18 @@ def set_status(data: dict[str, Any], kind: str, item_id: str, status: str, chapt
     key = {"foreshadow": "foreshadows", "possession": "possessions", "promise": "promises"}.get(kind)
     if key is None:
         raise ValueError(f"{kind} has no status")
-    allowed = {"foreshadow": FORESHADOW_STATUS, "possession": POSSESSION_STATUS, "promise": PROMISE_STATUS}[kind]
+    states = {"foreshadow": FORESHADOW_STATUS, "possession": POSSESSION_STATUS, "promise": PROMISE_STATUS}[kind]
+    allowed = states[1:]
     if status not in allowed:
         raise ValueError(f"status must be one of {allowed}")
     for row in data.get(key, []):
         if str(row.get("id")) == item_id:
+            if chapter < _chapter_no(row.get("chapter")):
+                raise ValueError("收束章节不能早于创建章节")
+            if row.get("status") in allowed:
+                if row["status"] == status and _chapter_no(row.get("closed_chapter")) == chapter:
+                    return row
+                raise ValueError(f"{item_id} 已收束，不能重复变更")
             row["status"] = status
             row["closed_chapter"] = chapter
             return row
@@ -157,6 +182,8 @@ def set_status(data: dict[str, Any], kind: str, item_id: str, status: str, chapt
 def upsert_summary(data: dict[str, Any], chapter: int, title: str, text: str) -> dict[str, Any]:
     rows: list[dict[str, Any]] = data.setdefault("chapters", [])
     text = (text or "").strip()
+    if not text:
+        raise ValueError("章节摘要不能为空")
     entry = {
         "chapter": chapter,
         "title": (title or "").strip(),
@@ -182,7 +209,7 @@ def render_continuity_md(data: dict[str, Any]) -> str:
         "# 连续性账本",
         "",
         "> 由 `追踪/连续性.json` 自动生成，别手改这个文件。",
-        "> 动笔前读完；本章新增的伏笔/持有物/承诺/事实，写完用 `ink_state_workspace action=track` 记账。",
+        "> 动笔前读完；本章新增的伏笔/持有物/承诺/事实，写完用 `ink_workspace action=track` 记账。",
         "",
     ]
 
@@ -246,17 +273,26 @@ def _chapter_files(book: Path) -> list[Path]:
     root = book / "正文"
     if not root.is_dir():
         return []
-    files = [p for p in root.glob("*.md") if p.is_file()]
-    return sorted(files, key=lambda p: (_chapter_no(p.stem), p.name))
+    chapters = [p for p, _ in files.iter_text_files(root)
+                if p.suffix.lower() == ".md" and not re.search(r"\.草稿-\d+$", p.stem)]
+    return sorted(chapters, key=lambda p: (_chapter_no(p.stem), p.as_posix()))
 
 
-def render_recap_md(book: Path, data: dict[str, Any]) -> str:
+def render_recap_md(book: Path, data: dict[str, Any], volumes: dict | None = None,
+                    *, before: int | None = None) -> str:
+    """审校旧章时只看该章之前的材料。全书投影则继续展示最新进度。"""
     rows = sorted(data.get("chapters", []), key=lambda row: _chapter_no(row.get("chapter")))
+    if before is not None:
+        rows = [row for row in rows if _chapter_no(row.get("chapter")) < before]
     recent = rows[-RECAP_CHAPTERS:] if rows else []
 
     lines = ["# 前情提要", "", "> 自动生成。摘要给脉络，末尾原文给语气衔接。", ""]
 
-    volume = latest_volume(_read_json(book / VOLUME_JSON, lambda: {"version": 1, "volumes": []}))
+    if volumes is None:
+        volumes = _read_json(book / VOLUME_JSON, _FACTORIES[VOLUME_JSON])
+    if before is not None:
+        volumes = {"volumes": [v for v in volumes.get("volumes", []) if _chapter_no(v.get("to_chapter")) < before]}
+    volume = latest_volume(volumes)
     if volume:
         span = f"第{volume.get('from_chapter')}–{volume.get('to_chapter')}章"
         lines.append(f"## 卷摘要（{span}）")
@@ -274,9 +310,11 @@ def render_recap_md(book: Path, data: dict[str, Any]) -> str:
         lines.append("- （还没有章节摘要）")
         lines.append("")
 
-    files = _chapter_files(book)
-    if files:
-        last = files[-1]
+    chapters = _chapter_files(book)
+    if before is not None:
+        chapters = [p for p in chapters if 0 < _chapter_no(p.stem) < before]
+    if chapters:
+        last = chapters[-1]
         try:
             text = last.read_text(encoding="utf-8", errors="replace")
         except OSError:
@@ -301,13 +339,16 @@ def save_ideas(book: Path, data: dict[str, Any]) -> None:
     _write_json(book / IDEAS_JSON, data)
 
 
-def add_idea(book: Path, text: str, kind: str = "scene", priority: int = 3,
+def add_idea(data: dict[str, Any], text: str, kind: str = "scene", priority: int = 3,
              placed_chapter: int = 0, note: str = "") -> dict[str, Any]:
-    data = load_ideas(book)
     rows: list[dict[str, Any]] = data.setdefault("ideas", [])
     text = (text or "").strip()
     if not text:
         raise ValueError("idea text is empty")
+    if kind not in ("scene", "dialogue", "plot", "twist"):
+        raise ValueError("灵感类型需为 scene、dialogue、plot 或 twist")
+    if placed_chapter < 0:
+        raise ValueError("灵感章节不能是负数")
     entry = {
         "id": next_id(rows, "I"),
         "text": text,
@@ -319,29 +360,37 @@ def add_idea(book: Path, text: str, kind: str = "scene", priority: int = 3,
         "created": time.strftime("%Y-%m-%d %H:%M"),
     }
     rows.append(entry)
-    save_ideas(book, data)
     return entry
 
 
-def set_idea_status(book: Path, idea_id: str, status: str, chapter: int = 0) -> dict[str, Any]:
-    data = load_ideas(book)
+def set_idea_status(data: dict[str, Any], idea_id: str, status: str, chapter: int = 0) -> dict[str, Any]:
+    if status not in ("used", "dropped"):
+        raise ValueError("灵感状态必须是 used 或 dropped")
+    if chapter < 0:
+        raise ValueError("灵感章节不能是负数")
     for row in data.get("ideas", []):
         if str(row.get("id")) == idea_id:
+            if row.get("status") in ("used", "dropped"):
+                if row["status"] == status:
+                    return row
+                raise ValueError(f"{idea_id} 已处理，请核对灵感记录")
             row["status"] = status
             if status == "used":
                 row["used_chapter"] = chapter or row.get("placed_chapter") or 0
-            save_ideas(book, data)
             return row
     raise ValueError(f"no such idea: {idea_id}")
 
 
 def ideas_for_chapter(data: dict[str, Any], chapter: int, limit: int = 8) -> list[dict[str, Any]]:
     """三级降级：本章指定 → 未安排的高优先 → 其余未用的。"""
-    pending = [row for row in data.get("ideas", []) if row.get("status") == "pending"]
-    planned = [row for row in pending if int(row.get("placed_chapter") or 0) == chapter]
-    rest = [row for row in pending if int(row.get("placed_chapter") or 0) != chapter]
-    rest.sort(key=lambda row: -int(row.get("priority") or 0))
-    return (planned + rest)[:limit]
+    pending = (row for row in data.get("ideas", []) if row.get("status") == "pending")
+
+    def rank(row):
+        placed = int(row.get("placed_chapter") or 0)
+        group = 0 if placed == chapter else (1 if not placed else 2)
+        return group, -int(row.get("priority") or 0)
+
+    return sorted(pending, key=rank)[:limit]
 
 
 def render_ideas_md(data: dict[str, Any]) -> str:
@@ -391,42 +440,44 @@ def latest_volume(data: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def pacing_problems(rows: list[dict[str, Any]]) -> list[dict[str, str]]:
-    """四条纯规则：平淡谷 / 高潮过载 / 情绪单调 / 钩子缺失。"""
+    """只在有连续章号且满足对应阈值时告警，每段同类问题报一次。"""
     problems: list[dict[str, str]] = []
-    ordered = sorted(rows, key=lambda row: _chapter_no(row.get("chapter")))
-    if len(ordered) < 3:
-        return problems
-
-    low = 0
-    for row in ordered:
-        low = low + 1 if int(row.get("tension") or 0) < 4 else 0
+    low = high = same = flat = 0
+    last_chapter, last_mood = 0, ""
+    for row in sorted(rows, key=lambda item: _chapter_no(item.get("chapter"))):
+        chapter = _chapter_no(row.get("chapter"))
+        if chapter != last_chapter + 1:
+            low = high = same = flat = 0
+        tension = int(row.get("tension") or 0)
+        mood = row.get("mood")
+        low = low + 1 if 0 < tension < 4 else 0
+        high = high + 1 if tension >= 9 else 0
+        same = same + 1 if mood and mood == last_mood else 1
+        flat = flat + 1 if row.get("cliffhanger") is False else 0
         if low == 3:
             problems.append({"kind": "平淡谷", "severity": "medium",
-                             "text": f"第 {_chapter_no(row.get('chapter')) - 2}–{_chapter_no(row.get('chapter'))} 章张力连续低于 4"})
-    high = 0
-    for row in ordered:
-        high = high + 1 if int(row.get("tension") or 0) >= 9 else 0
+                             "text": f"第 {chapter - 2}–{chapter} 章张力连续低于 4"})
         if high == 2:
             problems.append({"kind": "高潮过载", "severity": "high",
-                             "text": f"第 {_chapter_no(row.get('chapter')) - 1}–{_chapter_no(row.get('chapter'))} 章张力连续 ≥9，读者会疲劳"})
-    same = 1
-    for index in range(1, len(ordered)):
-        same = same + 1 if ordered[index].get("mood") and ordered[index].get("mood") == ordered[index - 1].get("mood") else 1
+                             "text": f"第 {chapter - 1}–{chapter} 章张力连续 ≥9，读者会疲劳"})
         if same == 4:
             problems.append({"kind": "情绪单调", "severity": "low",
-                             "text": f"连续 4 章情绪都是「{ordered[index].get('mood')}」"})
-    flat = 0
-    for row in ordered:
-        flat = flat + 1 if row.get("cliffhanger") is False else 0
+                             "text": f"连续 4 章情绪都是「{mood}」"})
         if flat == 3:
             problems.append({"kind": "钩子缺失", "severity": "low",
-                             "text": f"第 {_chapter_no(row.get('chapter')) - 2}–{_chapter_no(row.get('chapter'))} 章结尾都没有钩子"})
+                             "text": f"第 {chapter - 2}–{chapter} 章结尾都没有钩子"})
+        last_chapter, last_mood = chapter, mood
     return problems
 
 
 def _bar(value: int, scale: int = 10) -> str:
     filled = max(0, min(scale, int(value)))
     return "█" * filled + "·" * (scale - filled)
+
+
+def _volume_label(row: dict) -> str:
+    parts = str(row.get("path") or "").split("/")
+    return "/".join(parts[1:-1]) if parts[0] == "正文" else ""
 
 
 def render_pacing_md(data: dict[str, Any]) -> str:
@@ -440,7 +491,8 @@ def render_pacing_md(data: dict[str, Any]) -> str:
               "| --- | --- | --- | --- | --- | --- | --- |"]
     for row in rows:
         lines.append("| {c} | {t} | {e} | {i} | {p} | {m} | {k} |".format(
-            c=_chapter_no(row.get("chapter")), t=row.get("tension"), e=row.get("emotion"),
+            c=f"{_volume_label(row)} {_chapter_no(row.get('chapter'))}".strip(),
+            t=row.get("tension"), e=row.get("emotion"),
             i=row.get("info_density"), p=row.get("pace"), m=row.get("mood") or "",
             k="有" if row.get("cliffhanger") else "无"))
     lines.append("")
@@ -457,13 +509,14 @@ def render_pacing_md(data: dict[str, Any]) -> str:
         for row in problems:
             lines.append(f"- **{row['kind']}**（{row['severity']}）：{row['text']}")
     else:
-        lines.append("- （规则没发现问题；少于 3 章时不做判定）")
+        lines.append("- （已评分的连续章节暂未触发告警）")
     lines.append("")
     return "\n".join(lines)
 
 
 REVIEW_KIND_LABEL = {
     "continuity": "连续性",
+    "outline": "细纲",
     "character": "人物",
     "style": "文风",
     "pacing": "节奏",
@@ -482,9 +535,8 @@ def render_review_md(data: dict[str, Any]) -> str:
 
     for row in rows:
         raw_title = str(row.get("title") or "")
-        if re.match(r"^第0*\d+章", raw_title):
-            raw_title = ""
-        title = f" {raw_title}" if raw_title else ""
+        raw_title = re.sub(r"^第0*\d+章", "", raw_title).strip()
+        title = "".join(f" · {value}" for value in (_volume_label(row), raw_title) if value)
         deviation = row.get("deviation") or {}
         missing = deviation.get("missing_beats") or []
         added = deviation.get("added_content") or []
@@ -504,8 +556,9 @@ def render_review_md(data: dict[str, Any]) -> str:
         # 按 kind 分组，组内保持原顺序
         grouped: dict[str, list[dict[str, Any]]] = {}
         for item in observations:
-            grouped.setdefault(str(item.get("kind") or "other"), []).append(item)
-        for kind in ("continuity", "character", "style", "pacing", "other"):
+            kind = str(item.get("kind") or "other")
+            grouped.setdefault(kind if kind in REVIEW_KIND_LABEL else "other", []).append(item)
+        for kind in REVIEW_KIND_LABEL:
             items = grouped.get(kind) or []
             if not items:
                 continue
@@ -534,27 +587,112 @@ def render_review_md(data: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+_FACTORIES = {
+    CONTINUITY_JSON: _empty_continuity,
+    SUMMARIES_JSON: _empty_summaries,
+    PACING_JSON: _empty_summaries,
+    REVIEW_JSON: _empty_summaries,
+    VOLUME_JSON: lambda: {"version": 1, "volumes": []},
+    IDEAS_JSON: _empty_ideas,
+    STYLE_JSON: lambda: {"version": 1},
+}
+
+
+def _render(book: Path, data: dict) -> dict:
+    return {
+        "continuity": (CONTINUITY_MD, render_continuity_md(data[CONTINUITY_JSON])),
+        "recap": (RECAP_MD, render_recap_md(book, data[SUMMARIES_JSON], data[VOLUME_JSON])),
+        "pacing": (PACING_MD, render_pacing_md(data[PACING_JSON])),
+        "review": (REVIEW_MD, render_review_md(data[REVIEW_JSON])),
+        "ideas": (IDEAS_MD, render_ideas_md(data[IDEAS_JSON])),
+        "style": (STYLE_MD, render_style_md(data[STYLE_JSON])),
+    }
+
+
+def _update(book: Path, key: str = "", change=None, *, validate=None) -> tuple:
+    """同本书的工具和 API 共享写锁。先校验并渲染，再保存变更的表和受影响的投影。"""
+    with files.writing(book / "追踪"):
+        data = {k: _read_json(book / k, factory) for k, factory in _FACTORIES.items()}
+        if validate:
+            validate(data)
+        result = change(data[key]) if change else None
+        docs = _render(book, data)
+        if key:
+            _write_json(book / key, data[key])
+        for rel, text in docs.values():
+            files.write_if_changed(book / rel, text)
+        sizes = {f"{name}_chars": len(text) for name, (_, text) in docs.items()}
+        return result, sizes, data, docs
+
+
 def write_projections(book: Path) -> dict[str, Any]:
-    """把两份 JSON 渲染成 markdown 投影，返回各自字数。"""
-    continuity = load_continuity(book)
-    summaries = load_summaries(book)
-    cm = render_continuity_md(continuity)
-    rm = render_recap_md(book, summaries)
-    pm = render_pacing_md(_read_json(book / PACING_JSON, lambda: {"version": 1, "chapters": []}))
-    rv = render_review_md(_read_json(book / REVIEW_JSON, lambda: {"version": 1, "chapters": []}))
-    folder = book / "追踪"
-    folder.mkdir(parents=True, exist_ok=True)
-    (book / CONTINUITY_MD).write_text(cm, encoding="utf-8")
-    (book / RECAP_MD).write_text(rm, encoding="utf-8")
-    (book / PACING_MD).write_text(pm, encoding="utf-8")
-    (book / REVIEW_MD).write_text(rv, encoding="utf-8")
-    ideas_md = render_ideas_md(load_ideas(book))
-    style_md = render_style_md(_read_json(book / STYLE_JSON, lambda: {"version": 1}))
-    (book / IDEAS_MD).write_text(ideas_md, encoding="utf-8")
-    (book / STYLE_MD).write_text(style_md, encoding="utf-8")
-    return {"continuity_chars": len(cm), "recap_chars": len(rm),
-            "pacing_chars": len(pm), "review_chars": len(rv),
-            "ideas_chars": len(ideas_md), "style_chars": len(style_md)}
+    return _update(book)[1]
+
+
+def read_state(book: Path) -> dict[str, Any]:
+    data = {k: _read_json(book / k, factory) for k, factory in _FACTORIES.items()}
+    docs = _render(book, data)
+    sizes = {f"{name}_chars": len(text) for name, (_, text) in docs.items()}
+    return {"book": book.name, "continuity": data[CONTINUITY_JSON], "summaries": data[SUMMARIES_JSON],
+            "continuity_md": docs["continuity"][1], "recap_md": docs["recap"][1], **sizes}
+
+
+def record(book: Path, action: str, args: dict) -> dict[str, Any]:
+    """统一工具与桌面 API 的校验、状态流转和返回值。"""
+    chapter = int(args.get("chapter") or 0)
+    text = str(args.get("text") or "")
+    item_id = str(args.get("id") or "").strip()
+    status = str(args.get("status") or "").strip()
+    kind = str(args.get("kind") or "").strip()
+    if action in ("track", "summary") and chapter <= 0:
+        raise ValueError("chapter must be a positive integer")
+    if action != "summary" and bool(item_id) != bool(status):
+        raise ValueError("更新状态需要同时提供 id 和 status")
+
+    def change(data):
+        if action == "summary":
+            return upsert_summary(data, chapter, str(args.get("title") or ""), text)
+        if action == "idea":
+            if item_id:
+                return set_idea_status(data, item_id, status, chapter)
+            return add_idea(data, text, kind or "scene", int(args.get("priority") or 3),
+                            int(args.get("placed_chapter") or 0), str(args.get("note") or ""))
+        if item_id:
+            return set_status(data, kind, item_id, status, chapter)
+        return add_item(data, kind, text, chapter, **{
+            key: args.get(key) for key in ("owner", "item", "maker", "to", "plan")
+        })
+
+    key = {"track": CONTINUITY_JSON, "summary": SUMMARIES_JSON, "idea": IDEAS_JSON}[action]
+    entry, sizes, _, _ = _update(book, key, change)
+    if action == "idea":
+        return {"ok": True, "idea": entry}
+    out = {"ok": True, "book": book.name, "entry": entry, **sizes}
+    if action == "track":
+        out["action"] = "status" if item_id else "add"
+    return out
+
+
+def record_analysis(book: Path, key: str, entry: dict, *, validate=None) -> list:
+    """模型调用完成后再取锁、重新读表，防止较慢的请求抹掉其他章节。"""
+    def change(data):
+        if key == STYLE_JSON:
+            data.update(entry)
+            return []
+        field, number = ("volumes", "from_chapter") if key == VOLUME_JSON else ("chapters", "chapter")
+
+        def matches(row):
+            if _chapter_no(row.get(number)) != entry[number]:
+                return False
+            # 兼容没有 path 的旧记录。不同卷同号章节有自己的原文、意见和节奏记录。
+            return not row.get("path") or row["path"] == entry.get("path")
+
+        rows = [r for r in data[field] if not matches(r)]
+        rows.append(entry)
+        data[field] = sorted(rows, key=lambda r: (_chapter_no(r.get(number)), str(r.get("path", ""))))
+        return data[field]
+
+    return _update(book, key, change, validate=validate)[0]
 
 
 def hard_constraints(book: Path, limit_files: int = 8) -> list[dict[str, str]]:
@@ -616,32 +754,3 @@ def context_preview(book: Path, current: str = "") -> dict[str, Any]:
         "protected_tokens": protected_tokens,
         "total_tokens": total,
     }
-
-
-def archive_version(path: Path, keep: int = 30) -> str:
-    """覆盖前把旧内容归档到同级 .versions/，返回归档相对路径（没有旧内容则空串）。"""
-    if not path.is_file():
-        return ""
-    try:
-        old = path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return ""
-    if not old.strip():
-        return ""
-    folder = path.parent / ARCHIVE_DIR
-    folder.mkdir(parents=True, exist_ok=True)
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    target = folder / f"{path.stem}.{stamp}.md"
-    index = 1
-    while target.exists():
-        target = folder / f"{path.stem}.{stamp}-{index}.md"
-        index += 1
-    target.write_text(old, encoding="utf-8")
-
-    versions = sorted(folder.glob(f"{path.stem}.*.md"))
-    for stale in versions[:-keep]:
-        try:
-            stale.unlink()
-        except OSError:
-            pass
-    return str(target.relative_to(path.parent.parent))

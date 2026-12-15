@@ -1,14 +1,4 @@
-"""Backend for the INK page, mounted at ``/api/plugins/ink/``.
-
-The page is a writing workbench: four workspaces under
-``<Documents>/ink-workspaces/`` (novel), each a plain
-directory of markdown. This module is the only thing that touches those files,
-and it also proxies the chat pane to the local Hermes gateway so the page can
-talk to the agent without holding any credentials itself.
-
-Every path is resolved inside the workspace root; anything that escapes it is
-rejected.
-"""
+"""Ink 桌面写作台的 FastAPI 路由，挂载于 /api/plugins/ink/。"""
 
 from __future__ import annotations
 
@@ -18,9 +8,8 @@ import sqlite3
 import os
 import re
 import shutil
-import threading
+import stat
 import time
-import uuid
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -35,30 +24,22 @@ def _load_state():
     """ink_state.py 在插件根目录；plugin_api 是按文件路径加载的，走显式载入。"""
     import importlib.util
 
-    cached = globals().get("_OH_STATE")
-    if cached is not None:
-        return cached
     path = Path(__file__).resolve().parent.parent / "ink_state.py"
     spec = importlib.util.spec_from_file_location("ink_state_state", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    globals()["_OH_STATE"] = module
     return module
 
+
+state = _load_state()
+files = state.files
 WORKSPACES = ("novel",)
-TEXT_SUFFIXES = {".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".csv"}
-# 内部状态文件：磁盘上在，但文件树里不显示（人读的是它们的 .md 投影）
-INTERNAL_FILES = {
-    "AGENTS.md",
-    "追踪/连续性.json", "追踪/章节摘要.json", "追踪/审校.json", "追踪/节奏.json",
-    "追踪/灵感.json", "追踪/文风.json", "追踪/卷摘要.json",
-}
 BROWSE_SUFFIXES = {".txt", ".md", ".markdown", ".epub"}
 MAX_FILE_BYTES = 2 * 1024 * 1024
 
 
 def _home() -> Path:
-    return Path(os.environ.get("HERMES_HOME") or (Path.home() / "AppData" / "Local" / "hermes"))
+    return state.boards.hermes_home()
 
 
 def _root() -> Path:
@@ -75,27 +56,31 @@ def _workspace(ws: str) -> Path:
 
 
 def _safe(base: Path, rel: str) -> Path:
-    rel = (rel or "").strip().lstrip("/\\")
-    if not rel:
-        raise HTTPException(status_code=400, detail="empty path")
-    target = (base / rel).resolve()
-    root = base.resolve()
-    if root != target and root not in target.parents:
-        raise HTTPException(status_code=400, detail="path escapes the workspace")
+    try:
+        return files.safe(base, rel)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+def _book_name(value: str) -> str:
+    try:
+        return files.book_name(value)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+def _editable(base: Path, path: str) -> Path:
+    target = _safe(base, path)
+    rel = _rel(base, target)
+    if files.is_managed(rel) or files.ARCHIVE_DIR in rel.split("/"):
+        raise HTTPException(status_code=400, detail="追踪表、自动生成的投影和历史版本只读")
+    if target.is_dir():
+        raise HTTPException(status_code=400, detail="请选择文件")
     return target
 
 
 def _rel(base: Path, path: Path) -> str:
     return path.resolve().relative_to(base.resolve()).as_posix()
-
-
-def _agents_template() -> str:
-    """模板放 assets/AGENTS.template.md，后端和工具共用一份。"""
-    path = Path(__file__).resolve().parent.parent / "assets" / "AGENTS.template.md"
-    try:
-        return path.read_text(encoding="utf-8")
-    except OSError:
-        return "# INK 写作工作区\n\n长篇续写先 `skill_view` 加载 `ink:story-long-write`。\n"
 
 
 def _book_of(path: Path, base: Path) -> Path | None:
@@ -110,117 +95,111 @@ def _book_of(path: Path, base: Path) -> Path | None:
     return book if book.is_dir() else None
 
 
-AGENTS_MARKER = "<!-- ink:agents v2 -->"
-
-AGENTS_APPEND = """
-
-<!-- ink:agents v2 -->
-## 状态层约定（自动追加，原有内容不受影响）
-动笔前按顺序读：`追踪/连续性.md` → `追踪/前情提要.md` → `追踪/文风.md` → `追踪/灵感.md` → 本章细纲。
-`追踪/连续性.md` 里的「⚠ 既定事实」绝对不能违反，也不能省略。
-
-写完一章必须结算（否则下一章会忘）：
-1. 记账：`ink_state_workspace action="track" workspace="novel" book="<书名>" chapter=N kind="foreshadow|possession|promise|fact" text="..."`，
-   伏笔可加 `plan="第X章回收"`，持有物加 `owner=`/`item=`，承诺加 `maker=`/`to=`。
-2. 收尾：`action="track" ... kind="foreshadow" id="F3" status="resolved"`。
-3. 本章摘要（150–250 字，只写发生了什么）：`ink_state_workspace action="summary" ... chapter=N title="章标题" text="..."`。
-4. 有灵感就记：`action="idea" ... text="..." kind="plot|scene|dialogue|twist" priority=1-5`。
-
-改 `正文/` 会自动归档旧版到 `正文/.versions/`；`追踪/*.json` 是内部状态，别手改，改 `追踪/*.md` 也没用（都是投影）。
-"""
-
-
-def _ensure_agents(book_dir: Path) -> None:
-    """每本书自动带一份 AGENTS.md；老版本按标记追加状态层约定，不覆盖用户原文。"""
-    try:
-        if not book_dir.is_dir() or book_dir.name.startswith((".", "_")):
-            return
-        target = book_dir / "AGENTS.md"
-        if not target.exists():
-            target.write_text(_agents_template(), encoding="utf-8")
-            return
-        try:
-            text = target.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            return
-        if AGENTS_MARKER in text:
-            return
-        with target.open("a", encoding="utf-8") as handle:
-            handle.write(AGENTS_APPEND)
-    except OSError:
-        pass
-
 @router.get("/tree")
 def tree(ws: str = Query("novel")) -> dict:
     base = _workspace(ws)
-    try:
-        for entry in base.iterdir():
-            if entry.is_dir():
-                _ensure_agents(entry)
-    except OSError:
-        pass
-
-    def walk(node: Path, depth: int = 0) -> list[dict[str, Any]]:
-        if depth > 6:
-            return []
-        out: list[dict[str, Any]] = []
-        try:
-            entries = sorted(node.iterdir(), key=lambda p: (p.is_file(), p.name.lower()))
-        except OSError:
-            return out
-        for entry in entries:
-            if entry.name.startswith("."):
-                continue
-            tail = "/".join(_rel(base, entry).split("/")[-2:])
-            if tail in INTERNAL_FILES or entry.name in INTERNAL_FILES:
-                continue
-            if entry.is_dir():
-                out.append({"name": entry.name, "path": _rel(base, entry), "dir": True, "children": walk(entry, depth + 1)})
-            elif entry.suffix.lower() in TEXT_SUFFIXES:
-                out.append({"name": entry.name, "path": _rel(base, entry), "dir": False,
-                            "size": entry.stat().st_size})
-        return out
-
-    return {"workspace": ws, "root": str(base), "entries": walk(base)}
+    entries = files.tree(base, include_size=True)
+    return {"workspace": ws, "root": str(base), "entries": entries}
 
 
 @router.get("/file")
-def read_file(ws: str = Query("novel"), path: str = Query(...)) -> dict:
+def read_file(ws: str = Query("novel"), path: str = Query(...), if_stamp: str = "") -> dict:
+    """轮询时只查文件元数据。首次读取和外部变更时，内容、版本号来自同一个句柄。"""
     base = _workspace(ws)
     target = _safe(base, path)
-    if not target.exists() or not target.is_file():
-        raise HTTPException(status_code=404, detail="no such file")
-    if target.stat().st_size > MAX_FILE_BYTES:
-        raise HTTPException(status_code=413, detail="file too large")
-    return {"path": _rel(base, target), "content": target.read_text(encoding="utf-8", errors="replace"),
-            "mtime": target.stat().st_mtime, "size": target.stat().st_size}
+    try:
+        info = target.stat()
+        if not stat.S_ISREG(info.st_mode):
+            raise FileNotFoundError()
+        if if_stamp and files.stamp(info) == if_stamp:
+            return {"unchanged": True, "stamp": if_stamp}
+        with target.open("rb") as handle:
+            info = os.fstat(handle.fileno())
+            data = handle.read(MAX_FILE_BYTES + 1)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="文件已移走或删除") from None
+    if len(data) > MAX_FILE_BYTES:
+        raise HTTPException(status_code=413, detail="文件大于 2 MiB，请拆分后打开")
+    try:
+        content = files.decode(data)
+    except UnicodeError:
+        raise HTTPException(status_code=400, detail="无法按 UTF-8 读取，请转换编码后再打开") from None
+    rel = _rel(base, target)
+    return {"path": rel, "content": content, "mtime": info.st_mtime, "size": len(data),
+            "stamp": files.stamp(info), "revision": files.revision(data), "readonly": files.is_managed(rel)}
+
+
+def _save(target: Path, content: str, *, archive: bool, expected=None) -> dict:
+    if not isinstance(content, str):
+        raise HTTPException(status_code=400, detail="请提供文本内容")
+    try:
+        return files.save_text(target, content, archive=archive, expected=expected, max_bytes=MAX_FILE_BYTES)
+    except files.SizeLimitError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
+    except files.ConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except UnicodeError:
+        raise HTTPException(status_code=400, detail="原文件的编码不是 UTF-8，已取消保存") from None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"保存失败，请刷新后核对磁盘内容。{exc}") from exc
 
 
 @router.put("/file")
 def write_file(body: dict = Body(...)) -> dict:
     base = _workspace(str(body.get("ws") or "novel"))
-    target = _safe(base, str(body.get("path") or ""))
-    content = str(body.get("content") or "")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    archived = ""
-    rel_path = _rel(base, target) if target.exists() else str(body.get("path") or "")
-    if "正文" in rel_path.replace("\\", "/").split("/")[:-1]:
-        try:
-            archived = _load_state().archive_version(target)
-        except Exception:  # noqa: BLE001 — 归档失败不该挡住保存
-            archived = ""
-    target.write_text(content, encoding="utf-8")
+    path = str(body.get("path") or "")
+    target = _editable(base, path)
+    rel = _rel(base, target)
+    content = body.get("content")
+    prose = files.is_prose(rel)
+    result = _save(target, content, archive=prose, expected=body.get("expected_revision"))
+    count = files.han_count(content)
     book = _book_of(target, base)
-    if book is not None:
-        _ensure_agents(book)
-        if target.suffix == ".md" and "正文" in rel_path.replace("\\", "/").split("/")[:-1]:
-            # 写完一章就把它记到这本书的白板上（白板没装时 board_note 直接返回 False）
-            # 注意：3.11 的 f-string 表达式里不能出现反斜杠，所以先算好字数
-            han = len(re.findall(r"[\u4e00-\u9fa5]", content))
-            board_note(book.name, f"已写 {target.stem} · {han} 字")
-    return {"ok": True, "path": _rel(base, target), "size": target.stat().st_size,
-            "mtime": target.stat().st_mtime, "archived": archived,
-            "chars": len(re.findall(r"[\u4e00-\u9fa5]", content))}
+    if book is not None and result["changed"]:
+        files.ensure_agents(base, target)
+        if target.suffix.lower() == ".md" and prose:
+            board_note(book.name, f"已写 {target.stem} · {count} 字")
+    return {"ok": True, "path": rel, "chars": count, **result}
+
+
+@router.post("/book")
+def create_book(body: dict = Body(...)) -> dict:
+    """独占建目录，防止同名新书覆盖既有总纲。"""
+    base = _workspace(str(body.get("ws") or "novel"))
+    name = _book_name(body.get("book"))
+    if name == "@reference":
+        raise HTTPException(status_code=400, detail="该名称由素材库使用，请换一个名字")
+    folder = _safe(base, name)
+    try:
+        folder.mkdir()
+    except FileExistsError:
+        raise HTTPException(status_code=409, detail="已有同名书目，请换一个书名")
+    except OSError as exc:
+        raise HTTPException(status_code=400, detail=f"无法创建书目，请检查书名。{exc}") from exc
+    rel = f"{name}/大纲/总纲.md"
+    result = write_file({"ws": base.name, "path": rel, "expected_revision": "",
+                         "content": f"# {name} 总纲\n\n- 一句话主线：\n- 主要矛盾：\n"})
+    return {"book": name, **result}
+
+
+@router.post("/chapter")
+def create_chapter(body: dict = Body(...)) -> dict:
+    """按全书最大章号续号。标题只进入 Markdown，文件名与章节号保持稳定。"""
+    folder = _book_dir(str(body.get("ws") or "novel"), str(body.get("book") or ""))
+    title = " ".join(str(body.get("title") or "").split())
+    if len(title) > 120:
+        raise HTTPException(status_code=400, detail="章节标题最多 120 字")
+    chapters = state._chapter_files(folder)
+    number = max((state._chapter_no(p.stem) for p in chapters), default=0) + 1
+    stem = f"第{number:03d}章"
+    target = _editable(folder, f"正文/{stem}.md")
+    content = f"# {stem}{' ' + title if title else ''}\n\n"
+    # 并发创建同一章时保持先到的文件，另一个请求得到 409。空白章节不计作白板进度。
+    saved = _save(target, content, archive=False, expected="")
+    files.ensure_agents(folder.parent, target)
+    return {"ok": True, "path": _rel(folder.parent, target), "chapter": number, **saved}
 
 
 @router.post("/delete")
@@ -233,27 +212,25 @@ def delete_entry(body: dict = Body(...)) -> dict:
     base = _workspace(str(body.get("ws") or "novel"))
     path = str(body.get("path") or "").strip()
     if path:
-        target = _safe(base, path)
-        if not target.exists():
+        target = _editable(base, path)
+        if not target.is_file():
             raise HTTPException(status_code=404, detail="文件不存在")
         rel = _rel(base, target)
-        if target.is_dir():
-            shutil.rmtree(target)
-        else:
-            versions = target.parent / ".versions"
+        with files.writing(target.parent):
+            if body.get("expected_revision") and files.revision(target.read_bytes()) != body["expected_revision"]:
+                raise HTTPException(status_code=409, detail="文件已被其他程序修改，取消删除")
             target.unlink()
-            if versions.is_dir():
-                for old in versions.glob(target.stem + ".*" + target.suffix):
-                    try:
-                        old.unlink()
-                    except OSError:
-                        pass
+            for old in files.versions(target):
+                try:
+                    old.unlink()
+                except OSError:
+                    pass
         return {"ok": True, "deleted": rel}
 
     book = str(body.get("book") or "").strip()
     if not book:
         raise HTTPException(status_code=400, detail="删文件给 path，删书给 book")
-    target = _safe(base, book)
+    target = _safe(base, _book_name(book))
     if not target.is_dir():
         raise HTTPException(status_code=404, detail="这本书不存在")
     shutil.rmtree(target)
@@ -272,18 +249,16 @@ def workbench_css() -> dict:
 @router.get("/stats")
 def stats(ws: str = Query("novel")) -> dict:
     base = _workspace(ws)
-    files = 0
-    chars = 0
-    for p in base.rglob("*.md"):
+    total, chars = 0, 0
+    for path, info in files.iter_text_files(base):
+        if path.suffix.lower() != ".md" or files.is_managed(path.relative_to(base).as_posix()):
+            continue
         try:
-            files += 1
-            chars += len(re.findall(r"[\u4e00-\u9fa5]", p.read_text(encoding="utf-8", errors="replace")))
+            chars += files.count_file(path, info)
+            total += 1
         except OSError:
             continue
-    return {"files": files, "chars": chars}
-
-
-# ── chat ────────────────────────────────────────────────────────────────────
+    return {"files": total, "chars": chars}
 
 
 def _book_dir(ws: str, book: str) -> Path:
@@ -291,7 +266,7 @@ def _book_dir(ws: str, book: str) -> Path:
     book = (book or "").strip()
     if not book:
         raise HTTPException(status_code=400, detail="book is required")
-    target = _safe(base, book)
+    target = _safe(base, _book_name(book))
     if not target.is_dir():
         raise HTTPException(status_code=404, detail=f"no such book: {book}")
     return target
@@ -306,74 +281,39 @@ def _book_rel(folder: Path, path: str) -> str:
     return rel
 
 
+def _state_call(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @router.get("/state")
 def read_state(ws: str = Query("novel"), book: str = Query(...)) -> dict:
-    """连续性账本 + 章节摘要 + 两份 markdown 投影。"""
-    state = _load_state()
-    folder = _book_dir(ws, book)
-    continuity = state.load_continuity(folder)
-    summaries = state.load_summaries(folder)
-    rendered = state.write_projections(folder)
-    return {
-        "book": folder.name,
-        "continuity": continuity,
-        "summaries": summaries,
-        "continuity_md": (folder / state.CONTINUITY_MD).read_text(encoding="utf-8"),
-        "recap_md": (folder / state.RECAP_MD).read_text(encoding="utf-8"),
-        **rendered,
-    }
+    return _state_call(state.read_state, _book_dir(ws, book))
+
+
+def _record(action: str, body: dict) -> dict:
+    folder = _book_dir(str(body.get("ws") or "novel"), str(body.get("book") or ""))
+    return _state_call(state.record, folder, action, body)
 
 
 @router.post("/track")
 def track(body: dict = Body(...)) -> dict:
-    """记一条账本：新增伏笔/持有物/承诺/事实，或把某条流转到终态。"""
-    state = _load_state()
-    folder = _book_dir(str(body.get("ws") or "novel"), str(body.get("book") or ""))
-    chapter = int(body.get("chapter") or 0)
-    if chapter <= 0:
-        raise HTTPException(status_code=400, detail="chapter must be a positive integer")
-    continuity = state.load_continuity(folder)
-    try:
-        if body.get("id") and body.get("status"):
-            entry = state.set_status(continuity, str(body.get("kind") or ""), str(body["id"]),
-                                     str(body["status"]), chapter)
-            action = "status"
-        else:
-            entry = state.add_item(continuity, str(body.get("kind") or ""), str(body.get("text") or ""),
-                                   chapter, owner=body.get("owner"), item=body.get("item"),
-                                   maker=body.get("maker"), to=body.get("to"), plan=body.get("plan"))
-            action = "add"
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    state.save_continuity(folder, continuity)
-    rendered = state.write_projections(folder)
-    return {"ok": True, "action": action, "entry": entry, **rendered}
+    return _record("track", body)
 
 
 @router.post("/summary")
 def write_summary(body: dict = Body(...)) -> dict:
-    """记一章摘要（写完当章顺手记，下一章的前情提要靠它）。"""
-    state = _load_state()
-    folder = _book_dir(str(body.get("ws") or "novel"), str(body.get("book") or ""))
-    chapter = int(body.get("chapter") or 0)
-    if chapter <= 0:
-        raise HTTPException(status_code=400, detail="chapter must be a positive integer")
-    text = str(body.get("text") or "").strip()
-    if not text:
-        raise HTTPException(status_code=400, detail="text is empty")
-    summaries = state.load_summaries(folder)
-    entry = state.upsert_summary(summaries, chapter, str(body.get("title") or ""), text)
-    state.save_summaries(folder, summaries)
-    rendered = state.write_projections(folder)
-    return {"ok": True, "entry": entry, **rendered}
+    return _record("summary", body)
 
 
 @router.get("/context")
 def context_preview(ws: str = Query("novel"), book: str = Query(...), path: str = Query("")) -> dict:
     """这一章会喂给模型什么：文件、字数、token 估算、保护层级。"""
-    state = _load_state()
     folder = _book_dir(ws, book)
-    return state.context_preview(folder, _book_rel(folder, path))
+    current = _rel(folder, _safe(folder, _book_rel(folder, path))) if path else ""
+    return state.context_preview(folder, current)
 
 
 # ── 白板：把 Whiteboard 的板子接进写作台 ──────────────────────────────────────
@@ -382,120 +322,27 @@ def context_preview(ws: str = Query("novel"), book: str = Query(...), path: str 
 # 写作台只读这些副本：不改板子，列表 + 章节/便签摘要，点「打开白板」跳过去改。
 
 def _whiteboard_dir() -> Path | None:
-    home = _home()
-    profile = (os.environ.get("HERMES_PROFILE") or "").strip()
-    places: list[Path] = []
-    if profile:
-        places.append(home / "profiles" / profile / "plugin-data" / "whiteboard" / "boards")
-    places.append(home / "plugin-data" / "whiteboard" / "boards")
-    try:
-        places.extend(sorted(home.glob("profiles/*/plugin-data/whiteboard/boards")))
-    except OSError:
-        pass
-    for place in places:
-        if place.is_dir():
-            return place
-    return None
-
-
-def _board_digest(raw: dict) -> dict:
-    notes = raw.get("notes") or []
-    sections = raw.get("sections") or []
-    bucket: dict[str, list[str]] = {}
-    for note in notes:
-        bucket.setdefault(str(note.get("section") or ""), []).append(str(note.get("text") or ""))
-    return {
-        "id": raw.get("id"),
-        "name": raw.get("name") or "",
-        "layout": raw.get("layout"),
-        "sections": len(sections),
-        "notes": len(notes),
-        "updated": raw.get("updatedAt") or 0,
-        "sections_detail": [
-            {"title": s.get("title") or "", "notes": bucket.get(str(s.get("title") or ""), [])[:8]}
-            for s in sections
-        ],
-    }
+    return state.boards.directory(_home())
 
 
 def whiteboards(book: str = "", limit: int = 20) -> list[dict]:
-    """Board digests, the ones whose name mentions this book first."""
-    folder = _whiteboard_dir()
-    if not folder:
-        return []
-    key = (book or "").strip().lower()
-    out: list[dict] = []
-    seen: set[str] = set()
-    for path in sorted(folder.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
-        try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if not isinstance(raw, dict) or not raw.get("id") or str(raw.get("id")) in seen:
-            continue
-        seen.add(str(raw.get("id")))
-        digest = _board_digest(raw)
-        digest["match"] = bool(key) and key in digest["name"].lower()
-        out.append(digest)
-    out.sort(key=lambda b: (not b["match"], -int(b.get("updated") or 0)))
-    return out[:limit]
-
-
-def _board_context(boards: list[dict], limit: int = 1400) -> str:
-    """The board digest as writing reference text, kept inside a character budget."""
-    parts: list[str] = []
-    used = 0
-    for board in boards:
-        chunk = [f"【{board.get('name')}】"]
-        for section in board.get("sections_detail") or []:
-            lines = section.get("notes") or []
-            if lines:
-                chunk.append(f"- {section.get('title')}: " + "；".join(lines))
-        text = "\n".join(chunk)
-        if used + len(text) > limit:
-            break
-        parts.append(text)
-        used += len(text)
-    return "\n\n".join(parts)
+    return state.boards.boards(_whiteboard_dir(), book, limit)
 
 
 @router.get("/boards")
 def boards_list(book: str = Query("")) -> dict:
-    """这本书相关的白板（只读摘要），写作台右侧的「白板」面板用。"""
     items = whiteboards(book)
-    # Whiteboard 是可选扩展：没装、或还没开「Chats can read my boards」，这里就是 available=false，
-    # 写作台据此把「白板」按钮整个藏起来。
-    return {"ok": True, "available": _whiteboard_dir() is not None, "boards": items,
-            "matched": sum(1 for b in items if b.get("match"))}
+    return {"ok": True, "available": _whiteboard_dir() is not None, "boards": items, "matched": len(items)}
 
 
 def board_note(book: str, text: str, section: str = "") -> bool:
-    """写完一章：给这本书的白板追加一条进度便签。
-
-    走白板页面的 inbox（kind=edit），页面几秒内应用，不需要人点确认；没装白板就静默返回 False。
-    """
-    folder = _whiteboard_dir()
-    if folder is None:
-        return False
-    matched = [b for b in whiteboards(book) if b.get("match")]
-    if not matched:
-        return False
-    board = matched[0]
-    titles = [str(s.get("title") or "") for s in board.get("sections_detail") or []]
-    where = section if section in titles else (titles[-1] if titles else "")
-    body = " ".join(str(text or "").split())[:280]
-    if not where or not body:
-        return False
-    inbox = folder.parent / "inbox"
     try:
-        inbox.mkdir(parents=True, exist_ok=True)
-        entry = {"id": f"w{uuid.uuid4().hex[:12]}", "kind": "edit", "at": time.time(),
-                 "board": board.get("id"), "notes": [{"section": where, "text": body}],
-                 "items": [], "links": [], "move": [], "remove": [], "name": None}
-        (inbox / f"{entry['id']}.json").write_text(json.dumps(entry, ensure_ascii=False), encoding="utf-8")
-        return True
-    except OSError:
+        return state.boards.note(_whiteboard_dir(), book, text, section)
+    except Exception:  # 白板异常不能让已经保存的正文显示为失败
         return False
+
+
+_DOTENV_CACHE: dict[str, str] | None = None
 
 
 def _dotenv() -> dict[str, str]:
@@ -530,53 +377,22 @@ def _provider_targets() -> list[dict[str, Any]]:
     except OSError:
         return []
 
-    providers: dict[str, dict[str, Any]] = {}
-    current: str | None = None
-    in_block = False
-    in_models = False
-    for raw in text.splitlines():
-        if not raw.strip() or raw.lstrip().startswith("#"):
-            continue
-        indent = len(raw) - len(raw.lstrip(" "))
-        stripped = raw.strip()
-        if indent == 0:
-            in_block = stripped.startswith("providers:")
-            current = None
-            in_models = False
-            continue
-        if not in_block:
-            continue
-        if indent == 2 and stripped.endswith(":"):
-            current = stripped[:-1]
-            providers[current] = {"_models": []}
-            in_models = False
-            continue
-        if not current or indent < 4:
-            continue
-        if stripped.startswith("models:"):
-            # 每个 provider 自己声明的模型清单（inline `{}` 或缩进子块都认）
-            in_models = True
-            rest = stripped[len("models:"):].strip()
-            if rest.startswith("{"):
-                for part in rest.strip("{} ").split(","):
-                    name = part.partition(":")[0].strip().strip('"').strip("'")
-                    if name:
-                        providers[current]["_models"].append(name)
-            continue
-        if in_models and indent >= 6:
-            name = stripped.partition(":")[0].strip().strip('"').strip("'")
-            if name:
-                providers[current]["_models"].append(name)
-            continue
-        in_models = False
-        if ":" in stripped:
-            key, _, value = stripped.partition(":")
-            value = value.strip().strip('"').strip("'")
-            if key in ("base_url", "model", "key_env", "api_key", "name") and value:
-                providers[current].setdefault(key, value)
+    try:
+        import yaml
+    except ImportError:
+        return []  # 无 PyYAML 的精简环境仍可使用网关默认模型
+    try:
+        config = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return []
+    providers = config.get("providers") if isinstance(config, dict) else None
+    if not isinstance(providers, dict):
+        return []
 
     out: list[dict[str, Any]] = []
     for pid, conf in providers.items():
+        if not isinstance(pid, str) or not isinstance(conf, dict):
+            continue
         base = conf.get("base_url")
         if not base:
             continue
@@ -587,8 +403,14 @@ def _provider_targets() -> list[dict[str, Any]]:
         if not key:
             continue
         default_model = conf.get("model") or ""
-        listed = [name for name in dict.fromkeys(conf.get("_models") or []) if name]
-        models = ([default_model] if default_model else []) + [m for m in listed if m != default_model]
+        raw_models = conf.get("models")
+        candidates = raw_models if isinstance(raw_models, (list, dict)) else []
+        listed = [item.get("id") or item.get("name") if isinstance(item, dict) else item
+                  for item in candidates]
+        models = list(dict.fromkeys(name for name in [default_model, *listed] if isinstance(name, str) and name))
+        if not models:
+            continue
+        default_model = models[0]
         out.append({
             "id": pid,
             "label": conf.get("name") or pid,
@@ -635,11 +457,13 @@ def _direct_chat(provider_id: str, model: str, system: str, user: str,
 
 
 def _parse_json_block(text: str) -> dict[str, Any]:
-    block = re.search(r"```(?:json)?\s*(.+?)```", text, re.S)
+    if not isinstance(text, str):
+        raise HTTPException(status_code=502, detail="模型回复中没有可解析的文本")
+    block = re.search(r"```(?:json)?\s*(.+?)```", text, re.S | re.I)
     raw = block.group(1) if block else text
     start, end = raw.find("{"), raw.rfind("}")
     if start < 0 or end <= start:
-        raise HTTPException(status_code=502, detail=f"模型没有返回 JSON：{text[:160]}")
+        raise HTTPException(status_code=502, detail="模型没有返回 JSON，请更换模型或重试")
     try:
         return json.loads(raw[start:end + 1])
     except ValueError as exc:
@@ -647,17 +471,17 @@ def _parse_json_block(text: str) -> dict[str, Any]:
 
 
 def _llm_json(system: str, user: str, max_tokens: int = 1400, model: str = "") -> dict[str, Any]:
-    """一次网关调用，返回解析后的 JSON（容错剥代码块）。
-
-    ``model`` 为空则用 config.yaml 的默认模型；指定的模型被网关拒绝时回退默认再试一次。
-    """
+    """按用户选中的服务调用一次。失败时保留原结果，不把书稿自动发给别的模型。"""
     wanted = (model or "").strip()
     if "|" in wanted:
         provider_id, _, model_name = wanted.partition("|")
         try:
             return _direct_chat(provider_id, model_name, system, user, max_tokens)
-        except Exception:  # noqa: BLE001 — 直连失败就回退网关默认，不让辅助功能挂掉
-            pass
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=502,
+                                detail="所选辅助模型调用失败。请检查模型配置，或手动选择默认模型重试。") from exc
     base, key, default_model = _gateway()
     return _llm_json_once(base, key, default_model, system, user, max_tokens)
 
@@ -686,47 +510,70 @@ def _llm_json_once(base: str, key: str, model: str, system: str, user: str,
         raise HTTPException(status_code=502, detail=f"gateway unreachable: {exc}") from exc
 
     text = ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
-    block = re.search(r"```(?:json)?\s*(.+?)```", text, re.S)
-    raw = block.group(1) if block else text
-    start, end = raw.find("{"), raw.rfind("}")
-    if start < 0 or end <= start:
-        raise HTTPException(status_code=502, detail=f"模型没有返回 JSON：{text[:160]}")
-    try:
-        return json.loads(raw[start:end + 1])
-    except ValueError as exc:
-        raise HTTPException(status_code=502, detail=f"JSON 解析失败：{exc}") from exc
+    return _parse_json_block(text)
 
 
-def _chapter_file(book: Path, chapter: int) -> Path:
-    root = book / "正文"
-    if not root.is_dir():
-        raise HTTPException(status_code=404, detail="还没有 正文/ 目录")
-    candidates = [p for p in root.glob("*.md") if p.is_file()]
-    for path in candidates:
-        if re.match(rf"^第0*{chapter}章", path.stem):
-            return path
-    for path in candidates:
-        numbers = [int(n) for n in re.findall(r"\d+", path.stem)]
-        if numbers and numbers[0] == chapter:
-            return path
+def _chapter_file(book: Path, chapter: int, selected: str = "") -> Path:
+    """优先处理编辑器当前打开的文件，拒绝把其他卷同号的章节拿来审校。"""
+    if selected:
+        target = _safe(book, _book_rel(book, selected))
+        if (not _rel(book, target).startswith("正文/") or target.suffix.lower() != ".md"
+                or state._chapter_no(target.stem) != chapter or not target.is_file()):
+            raise HTTPException(status_code=400, detail="当前文件与章节号不匹配")
+        return target
+    candidates = [p for p in state._chapter_files(book) if state._chapter_no(p.stem) == chapter]
+    if len(candidates) == 1:
+        return candidates[0]
+    if len(candidates) > 1:
+        raise HTTPException(status_code=409, detail="有多篇同号正文，请指定文件路径")
     raise HTTPException(status_code=404, detail=f"找不到第 {chapter} 章正文")
 
 
-def _load_kb(book: Path, name: str) -> dict[str, Any]:
-    path = book / "追踪" / name
+def _model_text(value: Any) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _model_list(value: Any, limit: int) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [item.strip() for item in value if isinstance(item, str) and item.strip()][:limit]
+
+
+def _analysis_source(folder: Path, body: dict) -> tuple[int, Path, str, str]:
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
+        chapter = int(body.get("chapter") or 0)
+    except (TypeError, ValueError):
+        chapter = 0
+    if chapter <= 0:
+        raise HTTPException(status_code=400, detail="chapter must be a positive integer")
+    target = _chapter_file(folder, chapter, str(body.get("path") or ""))
+    try:
+        raw = target.read_bytes()
+        text = files.decode(raw)
+    except UnicodeError:
+        raise HTTPException(status_code=400, detail="本章需要 UTF-8 编码才能分析") from None
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="文件已移走或删除") from None
+    if not text.strip():
+        raise HTTPException(status_code=400, detail="本章还没有内容")
+    rev = files.revision(raw)
+    if body.get("expected_revision") and body["expected_revision"] != rev:
+        raise HTTPException(status_code=409, detail="正文已经修改，请先重新打开本章")
+    return chapter, target, rev, text[:20000]
 
 
-def _save_kb(book: Path, name: str, data: dict[str, Any]) -> None:
-    path = book / "追踪" / name
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, path)
+def _save_analysis(folder: Path, key: str, entry: dict, target: Path, revision: str) -> list:
+    with files.writing(target.parent):
+        if not target.is_file() or files.revision(target.read_bytes()) != revision:
+            raise HTTPException(status_code=409, detail="分析期间正文已修改，已保留上次记录，请重新分析")
+        entry["path"] = _rel(folder, target)
+        entry["revision"] = revision
+        return _state_call(state.record_analysis, folder, key, entry)
+
+
+def _load_kb(book: Path, name: str) -> dict[str, Any]:
+    key = f"追踪/{name}"
+    return _state_call(state._read_json, book / key, state._FACTORIES[key])
 
 
 REVIEW_SYSTEM = (
@@ -753,30 +600,29 @@ def review(body: dict = Body(...)) -> dict:
     """定性审校：产出 observations（可追溯意见），不判通过/失败。"""
     ws = str(body.get("ws") or "novel")
     folder = _book_dir(ws, str(body.get("book") or ""))
-    chapter = int(body.get("chapter") or 0)
-    if chapter <= 0:
-        raise HTTPException(status_code=400, detail="chapter must be a positive integer")
-    target = _chapter_file(folder, chapter)
-    text = target.read_text(encoding="utf-8", errors="replace")[:20000]
+    chapter, target, revision, text = _analysis_source(folder, body)
 
-    continuity = folder / _load_state().CONTINUITY_MD
+    continuity = folder / state.CONTINUITY_MD
     outline = folder / "大纲" / f"第{chapter:03d}章细纲.md"
-    recap = folder / _load_state().RECAP_MD
     parts = [f"【第{chapter}章正文】\n{text}"]
     if continuity.is_file():
         parts.append("【连续性账本】\n" + continuity.read_text(encoding="utf-8")[:4000])
     if outline.is_file():
         parts.append("【本章细纲】\n" + outline.read_text(encoding="utf-8")[:4000])
-    if recap.is_file():
-        parts.append("【前情提要】\n" + recap.read_text(encoding="utf-8")[:3000])
+    if chapter > 1:
+        recap = _state_call(state.render_recap_md, folder, _state_call(state.load_summaries, folder),
+                            before=chapter)
+        parts.append("【前情提要】\n" + recap[:3000])
 
     prompt = "\n\n".join(parts) + "\n\n请按下面的 schema 输出审校结果：\n" + REVIEW_SCHEMA
     result = _llm_json(REVIEW_SYSTEM, prompt, 1600, str(body.get("model") or ""))
 
-    observations = result.get("observations") if isinstance(result.get("observations"), list) else []
+    observations = result.get("observations")
+    if not isinstance(observations, list):
+        raise HTTPException(status_code=502, detail="模型未返回有效的审校意见，已保留已有记录")
     clean = []
     for row in observations[:40]:
-        if not isinstance(row, dict):
+        if not isinstance(row, dict) or not _model_text(row.get("text")):
             continue
         clean.append({
             "kind": str(row.get("kind") or "other"),
@@ -784,32 +630,24 @@ def review(body: dict = Body(...)) -> dict:
             "text": str(row.get("text") or "").strip(),
             "evidence": str(row.get("evidence") or "").strip(),
         })
+    if observations and not clean:
+        raise HTTPException(status_code=502, detail="审校意见缺少问题描述，已保留已有记录")
     deviation = result.get("deviation") if isinstance(result.get("deviation"), dict) else {}
 
-    store = _load_kb(folder, "审校.json") or {"version": 1, "chapters": []}
-    rows = store.setdefault("chapters", [])
     entry = {
         "chapter": chapter,
         "title": target.stem,
         "observations": clean,
         "deviation": {
             "degree": str(deviation.get("degree") or "none"),
-            "missing_beats": [str(x) for x in (deviation.get("missing_beats") or [])][:20],
-            "added_content": [str(x) for x in (deviation.get("added_content") or [])][:20],
+            "missing_beats": _model_list(deviation.get("missing_beats"), 20),
+            "added_content": _model_list(deviation.get("added_content"), 20),
         },
-        "overall": str(result.get("overall") or ""),
+        "overall": _model_text(result.get("overall")),
         "updated": time.strftime("%Y-%m-%d %H:%M"),
     }
-    for index, row in enumerate(rows):
-        if int(row.get("chapter") or 0) == chapter:
-            rows[index] = entry
-            break
-    else:
-        rows.append(entry)
-    rows.sort(key=lambda row: int(row.get("chapter") or 0))
-    _save_kb(folder, "审校.json", store)
-    _load_state().write_projections(folder)
-    return {"ok": True, "chapter": chapter, **entry}
+    _save_analysis(folder, state.REVIEW_JSON, entry, target, revision)
+    return {"ok": True, **entry}
 
 
 PACING_SYSTEM = "你是网文节奏分析员。按 1-10 给分，只输出严格 JSON。"
@@ -826,7 +664,7 @@ PACING_SCHEMA = """{
 
 def _pacing_problems(rows: list[dict[str, Any]]) -> list[dict[str, str]]:
     """规则检测只有一份实现，放在 ink_state 里，工具与 API 共用。"""
-    return _load_state().pacing_problems(rows)
+    return state.pacing_problems(rows)
 
 
 @router.post("/pacing")
@@ -834,11 +672,7 @@ def pacing(body: dict = Body(...)) -> dict:
     """节奏打分（一次 LLM）+ 四条规则检测，存 追踪/节奏.json。"""
     ws = str(body.get("ws") or "novel")
     folder = _book_dir(ws, str(body.get("book") or ""))
-    chapter = int(body.get("chapter") or 0)
-    if chapter <= 0:
-        raise HTTPException(status_code=400, detail="chapter must be a positive integer")
-    target = _chapter_file(folder, chapter)
-    text = target.read_text(encoding="utf-8", errors="replace")[:20000]
+    chapter, target, revision, text = _analysis_source(folder, body)
 
     result = _llm_json(
         PACING_SYSTEM,
@@ -849,12 +683,22 @@ def pacing(body: dict = Body(...)) -> dict:
 
     def score(key: str) -> int:
         try:
-            return max(1, min(10, int(result.get(key) or 0)))
-        except (TypeError, ValueError):
-            return 5
+            raw = result[key]
+            if isinstance(raw, bool) or (isinstance(raw, float) and not raw.is_integer()):
+                raise ValueError()
+            value = int(raw)
+            if not 1 <= value <= 10:
+                raise ValueError()
+            return value
+        except (KeyError, TypeError, ValueError):
+            raise HTTPException(status_code=502, detail="节奏分数不完整或超出 1–10，已保留已有记录") from None
 
-    store = _load_kb(folder, "节奏.json") or {"version": 1, "chapters": []}
-    rows = store.setdefault("chapters", [])
+    hook = result.get("cliffhanger")
+    if isinstance(hook, str):
+        hook = {"true": True, "false": False}.get(hook.strip().lower())
+    if not isinstance(hook, bool):
+        raise HTTPException(status_code=502, detail="节奏分析缺少有效的钩子判断，已保留已有记录")
+
     entry = {
         "chapter": chapter,
         "tension": score("tension"),
@@ -862,19 +706,11 @@ def pacing(body: dict = Body(...)) -> dict:
         "info_density": score("info_density"),
         "pace": str(result.get("pace") or "medium"),
         "mood": str(result.get("mood") or ""),
-        "cliffhanger": bool(result.get("cliffhanger")),
+        "cliffhanger": hook,
         "notes": str(result.get("notes") or ""),
         "updated": time.strftime("%Y-%m-%d %H:%M"),
     }
-    for index, row in enumerate(rows):
-        if int(row.get("chapter") or 0) == chapter:
-            rows[index] = entry
-            break
-    else:
-        rows.append(entry)
-    rows.sort(key=lambda row: int(row.get("chapter") or 0))
-    _save_kb(folder, "节奏.json", store)
-    _load_state().write_projections(folder)
+    rows = _save_analysis(folder, state.PACING_JSON, entry, target, revision)
     return {"ok": True, "entry": entry, "problems": _pacing_problems(rows),
             "curve": [{"chapter": int(r.get("chapter") or 0), "tension": int(r.get("tension") or 0)} for r in rows]}
 
@@ -891,67 +727,52 @@ def read_review(ws: str = Query("novel"), book: str = Query(...)) -> dict:
 
 @router.get("/versions")
 def list_versions(ws: str = Query("novel"), book: str = Query(...), path: str = Query(...)) -> dict:
-    """某个文件的历史版本（正文改动时自动归档的那些）。"""
     folder = _book_dir(ws, book)
     target = _safe(folder, _book_rel(folder, path))
-    vdir = target.parent / ".versions"
-    rows: list[dict[str, Any]] = []
-    if vdir.is_dir():
-        for item in vdir.glob(f"{target.stem}.*.md"):
-            try:
-                text = item.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                continue
-            rows.append({
-                "name": item.name,
-                "ts": item.stat().st_mtime,
-                "bytes": item.stat().st_size,
-                "chars": len(re.findall(r"[\u4e00-\u9fa5]", text)),
-            })
-    rows.sort(key=lambda row: row["ts"], reverse=True)
-    return {"path": path, "versions": rows[:60]}
+    rows = []
+    for item in files.versions(target)[:60]:
+        try:
+            info = item.stat()
+            rows.append({"name": item.name, "ts": info.st_mtime, "bytes": info.st_size,
+                         "chars": files.count_file(item, info)})
+        except OSError:
+            continue
+    return {"path": path, "versions": rows}
+
+
+def _version_text(target: Path, name: str) -> str:
+    for item in files.versions(target):
+        if item.name == name:
+            return files.decode(item.read_bytes())
+    raise HTTPException(status_code=404, detail="该文件没有这个历史版本")
 
 
 @router.get("/version-diff")
 def version_diff(ws: str = Query("novel"), book: str = Query(...),
                  path: str = Query(...), name: str = Query(...)) -> dict:
-    """当前版本 vs 历史版本的行级 diff（unified，最多 400 行）。"""
     folder = _book_dir(ws, book)
     target = _safe(folder, _book_rel(folder, path))
-    vdir = target.parent / ".versions"
-    old_file = _safe(vdir, Path(name).name)
-    if not old_file.is_file():
-        raise HTTPException(status_code=404, detail="no such version")
-    old = old_file.read_text(encoding="utf-8", errors="replace").splitlines()
-    try:
-        new = target.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        new = []
-    diff = list(difflib.unified_diff(old, new, fromfile=Path(name).name, tofile=path, lineterm="", n=3))
-    added = sum(1 for line in diff if line.startswith("+") and not line.startswith("+++"))
-    removed = sum(1 for line in diff if line.startswith("-") and not line.startswith("---"))
-    return {"diff": "\n".join(diff[:400]), "added": added, "removed": removed,
-            "truncated": len(diff) > 400}
+    old = _version_text(target, name).splitlines()
+    new = files.decode(target.read_bytes()).splitlines() if target.is_file() else []
+    diff, added, removed, count = [], 0, 0, 0
+    for count, line in enumerate(difflib.unified_diff(old, new, fromfile=name, tofile=path, lineterm=""), 1):
+        if count > 2:
+            added += line.startswith("+")
+            removed += line.startswith("-")
+        if count <= 400:
+            diff.append(line)
+    return {"diff": "\n".join(diff), "added": added, "removed": removed, "truncated": count > 400}
 
 
 @router.post("/restore")
 def restore_version(body: dict = Body(...)) -> dict:
-    """回滚到某个历史版本（当前版本先归档，保证可反悔）。"""
-    state = _load_state()
+    """恢复时与普通保存使用相同的版本校验和归档逻辑。"""
     folder = _book_dir(str(body.get("ws") or "novel"), str(body.get("book") or ""))
-    target = _safe(folder, _book_rel(folder, str(body.get("path") or "")))
-    vdir = target.parent / ".versions"
-    old_file = _safe(vdir, Path(str(body.get("name") or "")).name)
-    if not old_file.is_file():
-        raise HTTPException(status_code=404, detail="no such version")
-    text = old_file.read_text(encoding="utf-8", errors="replace")
-    archived = ""
-    if target.is_file():
-        archived = state.archive_version(target)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(text, encoding="utf-8")
-    return {"ok": True, "path": str(body.get("path")), "archived": archived,
-            "chars": len(re.findall(r"[\u4e00-\u9fa5]", text))}
+    path = str(body.get("path") or "")
+    target = _editable(folder, _book_rel(folder, path))
+    text = _version_text(target, str(body.get("name") or ""))
+    saved = _save(target, text, archive=True, expected=body.get("expected_revision"))
+    return {"ok": True, "path": path, "content": text, "chars": files.han_count(text), **saved}
 
 
 @router.get("/usage")
@@ -1013,9 +834,8 @@ def read_style(ws: str = Query("novel"), book: str = Query(...)) -> dict:
 @router.post("/volume")
 def make_volume(body: dict = Body(...)) -> dict:
     """把一段章节摘要压成卷摘要（默认每 10 章一卷，续在已有卷后面）。"""
-    state = _load_state()
     folder = _book_dir(str(body.get("ws") or "novel"), str(body.get("book") or ""))
-    summaries = state.load_summaries(folder)
+    summaries = _state_call(state.load_summaries, folder)
     rows = sorted(summaries.get("chapters", []), key=lambda row: int(row.get("chapter") or 0))
     if not rows:
         raise HTTPException(status_code=400, detail="还没有章节摘要，先写几章并记账")
@@ -1024,9 +844,14 @@ def make_volume(body: dict = Body(...)) -> dict:
     volumes = store.setdefault("volumes", [])
     covered = max([int(v.get("to_chapter") or 0) for v in volumes] + [0])
 
-    size = int(body.get("size") or 10)
-    start = int(body.get("from_chapter") or 0) or (covered + 1)
-    end = int(body.get("to_chapter") or 0) or (start + size - 1)
+    try:
+        size = int(body.get("size") or 10)
+        start = int(body.get("from_chapter") or 0) or (covered + 1)
+        end = int(body.get("to_chapter") or 0) or (start + size - 1)
+        if size < 1 or start < 1 or end < start:
+            raise ValueError()
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=400, detail="请检查卷的起止章号与章节数") from None
     chunk = [row for row in rows if start <= int(row.get("chapter") or 0) <= end]
     if not chunk:
         raise HTTPException(status_code=400, detail=f"第 {start}–{end} 章没有摘要")
@@ -1038,51 +863,38 @@ def make_volume(body: dict = Body(...)) -> dict:
     entry = {
         "from_chapter": min(int(row["chapter"]) for row in chunk),
         "to_chapter": max(int(row["chapter"]) for row in chunk),
-        "summary": str(result.get("summary") or "").strip(),
-        "turning_points": [str(x) for x in (result.get("turning_points") or [])][:12],
+        "summary": _model_text(result.get("summary")),
+        "turning_points": _model_list(result.get("turning_points"), 12),
         "updated": time.strftime("%Y-%m-%d %H:%M"),
     }
-    volumes = [v for v in volumes if int(v.get("from_chapter") or 0) != entry["from_chapter"]]
-    volumes.append(entry)
-    volumes.sort(key=lambda v: int(v.get("from_chapter") or 0))
-    store["volumes"] = volumes
-    _save_kb(folder, "卷摘要.json", store)
-    state.write_projections(folder)
+    if not entry["summary"]:
+        raise HTTPException(status_code=502, detail="模型没有返回卷摘要，已保留已有记录")
+    def verify_summaries(data):
+        current = [row for row in data[state.SUMMARIES_JSON]["chapters"]
+                   if start <= int(row.get("chapter") or 0) <= end]
+        if sorted(current, key=lambda row: int(row["chapter"])) != chunk:
+            raise HTTPException(status_code=409, detail="生成期间章节摘要已更新，请重新生成卷摘要")
+
+    volumes = _state_call(state.record_analysis, folder, state.VOLUME_JSON, entry, validate=verify_summaries)
     return {"ok": True, "volume": entry, "volumes": len(volumes)}
 
 
 @router.get("/ideas")
 def list_ideas(ws: str = Query("novel"), book: str = Query(...), chapter: int = Query(0)) -> dict:
     folder = _book_dir(ws, book)
-    state = _load_state()
-    data = state.load_ideas(folder)
+    data = _state_call(state.load_ideas, folder)
     return {"ideas": data.get("ideas", []),
             "suggested": state.ideas_for_chapter(data, chapter) if chapter else []}
 
 
 @router.post("/idea")
 def idea_action(body: dict = Body(...)) -> dict:
-    """灵感：add（记一条）/ use（标记已用）/ drop（弃用）。"""
-    state = _load_state()
-    folder = _book_dir(str(body.get("ws") or "novel"), str(body.get("book") or ""))
     action = str(body.get("action") or "add")
-    try:
-        if action == "add":
-            entry = state.add_idea(folder, str(body.get("text") or ""),
-                                   kind=str(body.get("kind") or "scene"),
-                                   priority=int(body.get("priority") or 3),
-                                   placed_chapter=int(body.get("placed_chapter") or 0),
-                                   note=str(body.get("note") or ""))
-        elif action in ("use", "drop"):
-            entry = state.set_idea_status(folder, str(body.get("id") or ""),
-                                          "used" if action == "use" else "dropped",
-                                          int(body.get("chapter") or 0))
-        else:
-            raise HTTPException(status_code=400, detail=f"unknown action {action!r}")
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    state.write_projections(folder)
-    return {"ok": True, "idea": entry}
+    if action == "add":
+        return _record("idea", body)
+    if action in ("use", "drop"):
+        return _record("idea", {**body, "status": "used" if action == "use" else "dropped"})
+    raise HTTPException(status_code=400, detail=f"unknown action {action!r}")
 
 
 STYLE_SYSTEM = "你是文体分析师。只输出 JSON。"
@@ -1093,26 +905,32 @@ STYLE_SCHEMA = ('{"summary": "一句话概括文风", "fingerprint": ["句式/�
 @router.post("/style")
 def extract_style(body: dict = Body(...)) -> dict:
     """从已完稿章节取样本（每章头尾各一段，避免只看开头）提炼文风指纹。"""
-    state = _load_state()
     folder = _book_dir(str(body.get("ws") or "novel"), str(body.get("book") or ""))
-    files = state._chapter_files(folder)[-12:]
-    if not files:
+    chapters = state._chapter_files(folder)[-12:]
+    if not chapters:
         raise HTTPException(status_code=400, detail="还没有正文可取样")
 
-    budget = int(body.get("chars") or 6000)
-    per = max(300, budget // max(1, len(files)))
+    try:
+        budget = int(body.get("chars") or 6000)
+        if budget < 1:
+            raise ValueError()
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=400, detail="取样字数必须是正整数") from None
+    per = max(300, budget // len(chapters))
     samples: list[str] = []
     used: list[str] = []
-    for path in files:
+    revisions = {}
+    for path in chapters:
         try:
-            text = path.read_text(encoding="utf-8", errors="replace").strip()
-        except OSError:
+            raw = path.read_bytes()
+            text = files.decode(raw).strip()
+            revisions[path] = files.revision(raw)
+        except (UnicodeError, OSError):
             continue
         if not text:
             continue
-        head = text[:per // 2]
-        tail = text[-(per // 2):] if len(text) > per else ""
-        samples.append(f"【{path.stem}】\n{head}\n…\n{tail}")
+        sample = text if len(text) <= per else text[:per // 2] + "\n…\n" + text[-(per // 2):]
+        samples.append(f"【{path.stem}】\n{sample}")
         used.append(path.stem)
     if not samples:
         raise HTTPException(status_code=400, detail="正文都是空的")
@@ -1122,14 +940,24 @@ def extract_style(body: dict = Body(...)) -> dict:
     voices = result.get("character_voices")
     data = {
         "version": 1,
-        "summary": str(result.get("summary") or "").strip(),
-        "fingerprint": [str(x) for x in (result.get("fingerprint") or [])][:8],
+        "summary": _model_text(result.get("summary")),
+        "fingerprint": _model_list(result.get("fingerprint"), 8),
         "character_voices": {str(k): str(v) for k, v in (voices or {}).items()} if isinstance(voices, dict) else {},
         "samples": used,
         "updated": time.strftime("%Y-%m-%d %H:%M"),
     }
-    _save_kb(folder, "文风.json", data)
-    state.write_projections(folder)
+    if not data["summary"] and not data["fingerprint"]:
+        raise HTTPException(status_code=502, detail="模型没有返回文风信息，已保留已有记录")
+    def verify_chapters(_):
+        try:
+            if (chapters == state._chapter_files(folder)[-12:]
+                    and all(files.revision(p.read_bytes()) == rev for p, rev in revisions.items())):
+                return
+        except OSError:
+            pass
+        raise HTTPException(status_code=409, detail="提取期间样稿发生变化，请重新提取文风")
+
+    _state_call(state.record_analysis, folder, state.STYLE_JSON, data, validate=verify_chapters)
     return {"ok": True, **data}
 
 
@@ -1143,7 +971,7 @@ def _gateway() -> tuple[str, str, str]:
     cfg_path = _home() / "config.yaml"
     base = "http://127.0.0.1:8642"
     key = ""
-    model = "deepseek-v4.1-flash"
+    model = "hermes-agent"
     text = ""
     try:
         text = cfg_path.read_text(encoding="utf-8")
@@ -1160,11 +988,12 @@ def _gateway() -> tuple[str, str, str]:
             port = extra.get("port") or 8642
             base = f"http://{host}:{port}"
             key = str(extra.get("key") or "")
-            name = (cfg.get("model") or {}).get("name")
+            configured = cfg.get("model") or {}
+            name = (configured.get("default") or configured.get("name")) if isinstance(configured, dict) else configured
             if isinstance(name, str) and name:
                 model = name
         except Exception:
-            pass
+            pass  # PyYAML 可选，保留旧版纯文本配置的兼容逻辑
 
         if not key:
             # Fallback: find `api_server:` then the first `key:`/`port:` inside it.
@@ -1187,10 +1016,6 @@ def _gateway() -> tuple[str, str, str]:
                         port_text = stripped.split("port:", 1)[1].strip().strip('"').strip("'")
                         if port_text.isdigit():
                             base = f"http://127.0.0.1:{port_text}"
-            if not model:
-                for line in lines:
-                    if line.strip().startswith("name:") and "model" not in line:
-                        continue
 
     return base, key, model
 
@@ -1221,7 +1046,7 @@ def chat(body: dict = Body(...)) -> dict:
     )
     if context:
         system += f"\n\n当前打开的文件（{path}）：\n```\n{context}\n```"
-    board_text = _board_context([b for b in whiteboards(book_ref) if b.get("match")])
+    board_text = state.boards.context(whiteboards(book_ref))
     if board_text:
         system += "\n\n写作参考（来自白板：人物关系、卷结构、伏笔，以它为准）：\n" + board_text
 
@@ -1260,8 +1085,6 @@ def chat(body: dict = Body(...)) -> dict:
 # 写作时可以把条目附加到对话，或导入项目成为可检索文件。
 
 REFERENCE_KINDS = ("章节摘要", "卷摘要", "全书概要", "角色档案", "世界观", "金手指")
-_JOBS: dict[str, dict] = {}
-_JOBS_LOCK = threading.Lock()
 
 
 def _browse_places() -> list[dict[str, str]]:
@@ -1416,53 +1239,54 @@ def _ref_order(rel: str) -> tuple[int, int, str]:
 def reference_list() -> dict:
     root = _ref_root()
     books = []
-    for book_dir in sorted([d for d in root.iterdir() if d.is_dir()], key=lambda d: d.name):
+    folders = sorted(path for path, info in files.visible_entries(root) if stat.S_ISDIR(info.st_mode))
+    for folder in folders:
         entries = []
-        for path in sorted(book_dir.rglob("*.md"), key=lambda p: _ref_order(
-                p.relative_to(book_dir).as_posix())):
-            if path.name in INTERNAL_FILES:
+        for path, info in files.iter_text_files(folder):
+            if path.suffix.lower() != ".md":
                 continue
-            rel = path.relative_to(book_dir).as_posix()
+            rel = path.relative_to(folder).as_posix()
             try:
-                text = path.read_text(encoding="utf-8", errors="replace")
+                count = files.count_file(path, info)
             except OSError:
                 continue
-            entries.append({
-                "kind": _ref_kind(rel),
-                "path": rel,
-                "title": path.stem,
-                "chars": len(re.findall(r"[\u4e00-\u9fa5]", text)),
-                "mtime": path.stat().st_mtime,
-            })
-        books.append({"book": book_dir.name, "entries": entries})
+            entries.append({"kind": _ref_kind(rel), "path": rel, "title": path.stem,
+                            "chars": count, "mtime": info.st_mtime})
+        entries.sort(key=lambda entry: _ref_order(entry["path"]))
+        books.append({"book": folder.name, "entries": entries})
     return {"root": str(root), "kinds": list(REFERENCE_KINDS), "books": books}
+
+
+def _reference_path(book: str, path: str) -> tuple[Path, str]:
+    base = _safe(_ref_root(), _book_name(book))
+    target = _safe(base, path)
+    rel = _rel(base, target)
+    if not target.is_file() or target.suffix.lower() != ".md" or target.name == "AGENTS.md":
+        raise HTTPException(status_code=404, detail="找不到该素材")
+    return target, rel
 
 
 @router.get("/reference/file")
 def reference_file(book: str = Query(...), path: str = Query(...)) -> dict:
-    base = _ref_root() / book
-    if not base.is_dir():
-        raise HTTPException(status_code=404, detail="no such reference book")
-    target = _safe(base, path)
-    if not target.is_file():
-        raise HTTPException(status_code=404, detail="no such entry")
-    return {"book": book, "path": path,
-            "content": target.read_text(encoding="utf-8", errors="replace")}
+    target, rel = _reference_path(book, path)
+    return {"book": book, "path": rel, "content": target.read_text(encoding="utf-8-sig", errors="replace")}
 
 
 @router.post("/reference/import")
 def reference_import(body: dict = Body(...)) -> dict:
-    """把一条参考素材复制进项目，成为可检索的普通文件。"""
-    book = str(body.get("book") or "")
-    rel = str(body.get("path") or "")
+    """保留分类子目录。重复导入同一内容不改动文件，不覆盖已在项目中编辑的副本。"""
+    book = _book_name(body.get("book"))
+    src, rel = _reference_path(book, str(body.get("path") or ""))
     workspace = str(body.get("workspace") or "novel")
-    target_book = str(body.get("target_book") or book)
-    if not book or not rel:
-        raise HTTPException(status_code=400, detail="book and path are required")
-    src = _safe(_ref_root() / book, rel)
-    if not src.is_file():
-        raise HTTPException(status_code=404, detail="no such entry")
-    dest = _base(workspace) / target_book / "参考" / book / Path(rel).name
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(src, dest)
-    return {"ok": True, "path": str(dest)}
+    folder = _book_dir(workspace, _book_name(body.get("target_book")))
+    dest = _safe(folder, f"参考/{book}/{rel}")
+    data = src.read_bytes()
+    if len(data) > MAX_FILE_BYTES:
+        raise HTTPException(status_code=413, detail="单条素材大于 2 MiB，请拆分后导入")
+    with files.writing(dest.parent):
+        existed = dest.is_file()
+        if existed and dest.read_bytes() != data:
+            raise HTTPException(status_code=409, detail="项目里已有同名但内容不同的素材，已保留原文件")
+        if not existed:
+            files.atomic_write(dest, data)
+    return {"ok": True, "path": _rel(_workspace(workspace), dest), "changed": not existed}

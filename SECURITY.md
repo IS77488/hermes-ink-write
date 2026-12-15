@@ -20,9 +20,9 @@ Include the Hermes version, the plugin version from `plugin.yaml`, reproduction 
 |---|---|
 | 监听 | 插件不自己监听端口；API 挂在 Hermes 网关的 `/api/plugins/ink/*`，默认只听 `127.0.0.1`，需登录会话 |
 | 文件访问 | 限定在 `~/Documents/ink-workspaces/`；`_safe()` 用 `resolve()` + 父目录判断，越界返回 400 |
-| 目录浏览 | `/browse` 起点 `~/Documents`，`relative_to(home)` 失败即回退，出不了用户主目录 |
+| 目录浏览 | `/browse` 用于选择参考原文，默认从文档目录开始，也能列出当前系统账户可读的其他目录和盘符中的目录名及支持的文件名 |
 | 凭据 | API key 只在服务端从 `config.yaml` / `.env` 读取，绝不下发到页面；仓库内不含任何密钥 |
-| 出网 | 只向你在 `config.yaml` 里配置的 `base_url` 发模型请求，插件自身不上传文稿 |
+| 出网 | 对话由宿主处理。审校等功能可能向网关默认模型或指定辅助模型发送稿件片段，选择服务前请确认允许其处理文稿 |
 
 ## 不受支持的用法 / Out of scope
 

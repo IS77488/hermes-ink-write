@@ -24,20 +24,28 @@ hermes gateway run --replace          # 改了 dashboard 路由必须重启网�
 ## 提交前必须跑
 
 ```bash
-python tests/selftest.py     # 15 项契约检查，不依赖 pytest
-python -m pytest tests -q    # 同上 + pytest 版
-node --check desktop/plugin.js   # 需要先复制成 .mjs，见 CI 脚本
+python -I -B tests/selftest.py
+python -m pip install -r requirements-dev.txt
+python -m pytest tests -q
+node --check --input-type=module < desktop/plugin.js
+node --test tests/*.test.mjs
+python scripts/build-css.py --check
 ```
 
-CI 会在 Ubuntu 与 Windows、Python 3.11 / 3.13 上跑同样的检查。PR 红了不会合并。
+上述示例使用 Bash。PowerShell 可用 `Get-Content -Raw -Encoding utf8 desktop/plugin.js | node --check --input-type=module`
+检查语法，Node 20 若不展开路径通配符可用 `node --test (Get-ChildItem tests/*.test.mjs).FullName`。
+CI 覆盖 Ubuntu 和 Windows 上的 Python 3.11 与 3.13。API 测试在临时目录运行，模型与网关使用测试替身。
+
+运行 `python scripts/package-local.py` 可生成仅含小说运行文件、使用说明、许可和离线自检的压缩包。
+脚本先解压、逐文件比对、执行自检，验证通过后才写入 `dist/`。已有同名文件时用 `--output 新路径.zip` 另存。
 
 ## 代码约定
 
 - **桌面插件不能用 JSX 语法**：宿主只解析 `@hermes/plugin-sdk`、`react`、`react/jsx-runtime`，
-  必须用 `jsx()` / `jsxs()`。样式写进 `desktop/workbench.css` 或插件内的样式串。
+  必须用 `jsx()` / `jsxs()`。样式只改 `desktop/workbench.css`，再运行 `python scripts/build-css.py`。
 - **工具处理器永不抛异常**：`ink_workspace` 一律返回 JSON 字符串，错误也包成 `{"error": ...}`。
-- **状态 JSON 只追加与流转，不整体覆写**：用户在编辑器里同时改 `.md` 时，整体覆写会静默吃掉他的改动。
-- **`.md` 是投影，`.json` 是权威**：改展示逻辑请改 `oh_state.py` 里的 `render_*` 函数，
+- **状态写入**统一走 `ink_state.record` 或 `record_analysis`。工具和面板都在本书的追踪目录内加锁，模型请求在锁外执行。
+- **`.md` 是投影，`.json` 是权威**：改展示逻辑请改 `ink_state.py` 里的 `render_*` 函数，
   不要在 API 层拼字符串。
 - 路径一律走 `_safe()` / `_book_rel()`，不要自己 `Path` 拼接，越界要 400 而不是静默失败。
 
@@ -81,7 +89,7 @@ CI 的 `license-guard` job 会在源码出现 `GNU Affero` / `AGPL-3` / `SPDX-Li
 ## PR 检查清单
 
 - [ ] 只改与标题相关的东西，没有夹带格式化或重命名
-- [ ] `python tests/selftest.py` 通过
+- [ ] 离线自检、pytest、Node 测试与 CSS 同步检查均已通过
 - [ ] 新增行为补了对应检查（selftest 或 pytest）
 - [ ] 改了用户可见的行为，同步更新 `README.md` / `CHANGELOG.md`
 - [ ] 没有提交密钥、个人路径、`.env`、`__pycache__`

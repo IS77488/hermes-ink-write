@@ -2,55 +2,52 @@
 
 [简体中文](README.md) · **English**
 
-A **long-form novel** writing plugin for the [Hermes Agent](https://github.com/NousResearch/hermes-agent) desktop app:
-file tree + Markdown editor + chat with Hermes, with every chapter's state settlement written to an auditable ledger
-instead of being carried in context.
+Ink is a long-form novel writing plugin for [Hermes Agent](https://github.com/NousResearch/hermes-agent) Desktop. Manage manuscripts, edit Markdown, and chat with Hermes. A continuity ledger and chapter summaries carry the story forward.
 
-Repo: `hermes-ink-write` · plugin id: `ink` · license: MIT
+**0.9.5-rc.2 local candidate** · Plugin ID `ink` · MIT · [Hermes guide in Chinese](docs/hermes-guide.md) · [Changelog](CHANGELOG.md)
 
-> **What is actually implemented: long-form novels only.**
-> The upstream project has four workbenches. Only the novel one is finished here; short-drama,
-> interactive-game and video-recap are **not implemented** — the code and docs only leave room for them
-> (see [Reserved slots](#reserved-slots-the-other-three-workbenches)).
-> They are not "needs polish", they are "not built": their skill packs sit untouched in `skills/_reserved/`,
-> unregistered and with no UI. Extend them yourself or send a PR.
+### Try a chapter
 
-![Workbench: brand bar · file tree · editor · chat panel](assets/screenshot-workbench.png)
+1. For an offline build, extract the ZIP and run `python -I -B tests/selftest.py` from `ink/`. The test uses a temporary book.
+2. Open 写作台 and create a new test book with ＋. Select 新建章节 to create the next numbered Markdown chapter.
+3. Save with Ctrl+S or ⌘S. Drafts survive switching files in this window. Save all drafts before refreshing or closing it.
+4. When the file changes elsewhere, compare both versions. Save a separate copy in `草稿/` before choosing which version to keep.
 
-Started from [the upstream project](https://github.com/zenstory-ai/oh-story-dsh) (MIT, skill packs at `b920a75afe`),
-keeping its novel workbench layout and skill pack. It has since grown into a project of its own: on top of the
-continuity ledger, review, pacing, style fingerprint, volume summaries, version history and cost stats, much more
-has been added.
+Only the novel workbench is active. The three optional packs are stored in `skills/_reserved/`. See [Reserved slots](#reserved-slots-the-other-three-workbenches).
+
+![Workbench layout from an earlier version](assets/screenshot-workbench.png)
+
+The original layout and skill packs come from [the upstream project](https://github.com/zenstory-ai/oh-story-dsh) (MIT, `b920a75afe`).
 
 ## Implemented (novel)
 
 | Feature | What it does |
 |---|---|
-| File tree | Organised as `outline / chapters / settings / tracking / material`; `AGENTS.md` and `tracking/*.json` are hidden (humans read the `.md` projections) |
-| Editor | Preview / source panes, word count, archives the previous version to `chapters/.versions/` on save |
-| Version history | List versions, line-level diff, one-click restore (the current version is archived again first) |
+| File tree | Filter by chapter number, folder or title. Collapse the directory and chat columns, or switch views in narrow windows |
+| Editor | New chapters, preview and source modes, Chinese character counts, chapter navigation, draft indicators and a 2 MiB file limit |
+| Version history | Up to 30 non-empty previous versions per chapter under the adjacent `.versions/` directory. Line-level diffs and restore |
+| References | Dedicated session for source material. Imports preserve categories and leave edited copies intact |
 | Continuity ledger | Four tables — facts / foreshadows / possessions / promises — with state machines (`planted→resolved`, `held→lost`, `open→fulfilled`) |
 | Review | Chapter text + ledger + this chapter's outline + recap → one model call producing `observations` (each with a quoted source line) plus outline deviation; grouped by continuity / character / style / pacing, reports problems without a pass/fail verdict |
-| Pacing | Seven scores (tension / emotion / information density / pace / mood / cliffhanger) and four pure-rule warnings (flat valley, climax overload, monotone mood, missing hook) |
+| Pacing | Scores for tension, emotion and information density, with pace, mood and cliffhanger assessments and four pure-rule warnings (flat valley, climax overload, monotone mood, missing hook) |
 | Style | Extracts a style fingerprint and per-character voice samples for later chapters |
 | Volume summary | Builds a volume-level recap from chapter summaries, inserted at the top of `recap.md` |
 | Idea bank | Idea pool with used / dropped / placed-in-chapter markers |
 | Cost | Reads `state.db` per session and totals calls and tokens |
 | Aux model | Review / pacing / style / volume can each pick their own provider and model (direct provider call, bypassing the gateway) |
-| Delete | 🗑 next to the book name removes the whole book directory; with a file open, a 「删除」 button in the editor toolbar removes that file (with its version history). Both ask for confirmation |
+| Delete | The book trash icon removes the whole book. 更多 → 删除当前文件 removes the open file and its history. Both ask for confirmation |
 | One session per book | Created when a book is first selected, titled `写作台·<book>`; switching books switches context |
 
 ## Install
 
+Requires Hermes 0.23.6 or later. For an offline candidate follow the [Hermes guide](docs/hermes-guide.md). For a fresh GitHub installation of the remote version, run the following commands.
+
 ```bash
 git clone https://github.com/IS77488/hermes-ink-write.git "$HOME/.hermes/plugins/ink"
-# Windows: %LOCALAPPDATA%\hermes\plugins\ink
-
 hermes plugins enable ink
-hermes gateway run --replace        # route changes only mount after a gateway restart
 ```
 
-The desktop sidebar then shows 「写作台」. Requires Hermes >= 0.23.6.
+The usual Windows path is `%LOCALAPPDATA%\hermes\plugins\ink`. Back up any existing installation first. Save all drafts and restart the backend that loads plugins, then refresh the desktop window and open 写作台 in the sidebar.
 
 ## Data
 
@@ -59,16 +56,17 @@ Workspaces live in `~/Documents/ink-workspaces/`, one directory per book:
 ```
 ink-workspaces/novel/my-book/
 ├── AGENTS.md          writing conventions (auto-generated, editable)
-├── outline/ chapters/ settings/ material/
-└── tracking/
-    ├── continuity.json   four-table ledger (authoritative, append-only)
-    ├── chapter-summaries.json
-    ├── review.json  pacing.json  style.json  ideas.json  volume-summary.json
-    └── *.md              Markdown projections of the above (for humans)
+├── 大纲/ 正文/ 设定/ 素材/
+└── 追踪/
+    ├── 连续性.json  章节摘要.json
+    ├── 审校.json  节奏.json  文风.json  灵感.json  卷摘要.json
+    ├── 上下文.md           editable author notes
+    └── other generated .md files
 ```
 
-Rule: **JSON is authoritative, Markdown is a projection.** The agent never edits JSON by hand; it writes through
-the `ink_workspace` tool's `track` / `summary` / `idea` actions.
+Use `track`, `summary`, `idea` and the dedicated panels to update records. The generated Markdown files are read-only. Global reference material lives under `~/Documents/ink-workspaces/_reference/`. Listing a book leaves it untouched. Editing a manuscript adds any missing `AGENTS.md` conventions while preserving custom instructions.
+
+Specify `book` to work in one book. For new files set `expected_revision=""`. For edits read first, then pass `revision` back as `expected_revision`. Preview replacements and check `glob="正文/*.md"` before applying changes.
 
 ## Tool and commands
 
@@ -79,20 +77,17 @@ the `ink_workspace` tool's `track` / `summary` / `idea` actions.
 ## Configuration
 
 Aux models are read from the `providers` section of `~/.hermes/config.yaml` (`base_url` / `model` / `key_env` / `api_key`).
-API keys are only read server-side and never sent to the page. With no aux model selected, the gateway default is used.
+API keys are only read server-side and never sent to the page. The gateway default is used when no provider is selected. If the selected provider fails, choose another model manually before retrying.
 
 ## Security boundaries
-
-What it does and does not do:
 
 | Behaviour | Detail |
 |---|---|
 | Loopback only | The panel API is mounted under the Hermes gateway at `/api/plugins/ink/*`; the gateway listens on `127.0.0.1` by default and requires a signed-in session |
 | File scope | Workspaces are fixed to `~/Documents/ink-workspaces/`; `_safe()` resolves the path and checks parents, returning 400 on escape |
-| Directory browse | `/browse` (used by material import) starts at `~/Documents` and falls back to it when `relative_to(home)` fails — it cannot leave the home directory |
-| Hooks | Registers `pre_llm_call` / `post_tool_call`: the first only injects workspace context, the second only refreshes the ledger after a write. Neither alters model output nor blocks tools |
-| Model calls | Chat and aux models are issued **server-side**; API keys come from `config.yaml` and never reach the page. Aux models only call the `base_url` you configured |
-| Manuscript destination | Sent only to the model API you configured; the plugin itself uploads nothing |
+| Directory browse | The reference picker starts in Documents and can list files and directories on other drives accessible to the current account |
+| Hooks | Use the active book for context. Successful changes to chapters can queue reminders and send optional board progress |
+| Model calls | Chat, review, pacing, style, volume summaries and reference analysis may send manuscript excerpts to the configured model services and incur charges |
 
 ## Reserved slots: the other three workbenches
 
@@ -162,8 +157,9 @@ button, no write-back, no errors.
 
 | File | What |
 |---|---|
-| `dashboard/plugin_api.py` | `_whiteboard_dir / whiteboards / _board_context / board_note`, route `GET /boards`, the `/chat` injection, the write-back in `PUT /file` |
-| `__init__.py` | `_note_board()`, hooked into `post_tool_call` for agent writes |
+| `ink_boards.py` | Reads board snapshots for the current profile, prepares notes and queues progress on the most recently updated matching board |
+| `dashboard/plugin_api.py` | `GET /boards`, legacy `/chat` context and progress after `PUT /file` |
+| `__init__.py` | Session context and successful agent writes |
 | `desktop/plugin.js` | the "白板" button and its panel branch (search `boardsReady`) |
 
 ## License

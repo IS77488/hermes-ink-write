@@ -1,18 +1,6 @@
 /**
- * INK — the upstream workbench (zenstory-ai/ink-dsh) as a Hermes
- * Desktop plugin.
- *
- * This file is a PORT, not a redesign: the DOM below keeps the upstream class
- * names (`ink-split-surface`, `ink-tree`, `ink-editor`, …) and
- * the upstream stylesheet ships unmodified as desktop/workbench.css, with one
- * bridge block mapping DSH design tokens (--dsw-alias-*, --os-*) onto Hermes
- * theme values. Layout, labels and interactions follow the original; the one
- * structural difference is the host: DSH turns the conversation scroll
- * container into a 3-column grid (tree | editor | chat), while here the
- * workbench is a pane and the native chat is the pane beside it.
- *
- * Runtime limits: no JSX (jsx()/jsxs()), only the plugin SDK, react and the jsx
- * runtime resolve.
+ * Ink · Hermes Desktop，单文件插件。宿主只提供 SDK、React 与 JSX runtime。
+ * 样式维护在 desktop/workbench.css，提交前运行 python scripts/build-css.py。
  */
 
 import { PALETTE_AREA, ROUTES_AREA, SIDEBAR_NAV_AREA, host } from '@hermes/plugin-sdk'
@@ -31,7 +19,7 @@ const PANE_ID = 'ink'
 // by scripts/build-css.py. The renderer is a file:// page and the plugin's
 // backend route is not guaranteed to be mounted yet, so the stylesheet ships
 // inside the bundle instead of being fetched.
-const CSS = "/* ── Hermes bridge ────────────────────────────────────────────────────────\n   The upstream stylesheet speaks DSH design tokens (--dsw-alias-*, --os-*).\n   Hermes themes do not define them, so map them once on our host element.\n   Everything below this block is the upstream plugin.css, unmodified. */\n.ink-host{\n  --os-accent: var(--ui-accent, #6ff0c4);\n  --os-accent-soft: color-mix(in srgb, var(--os-accent) 18%, transparent);\n  --os-border: var(--ui-border, color-mix(in srgb, var(--foreground, #ecebf5) 18%, transparent));\n  --os-muted: var(--ui-muted-foreground, color-mix(in srgb, var(--foreground, #ecebf5) 62%, transparent));\n  --os-mono: ui-monospace, SFMono-Regular, Menlo, monospace;\n  --dsw-alias-bg-base: var(--background, #0b0d12);\n  --dsw-alias-bg-layer-1: color-mix(in srgb, var(--foreground, #ecebf5) 4%, transparent);\n  --dsw-alias-border-l1: color-mix(in srgb, var(--foreground, #ecebf5) 12%, transparent);\n  --dsw-alias-border-l2: var(--os-border);\n  --dsw-alias-button-ghost-active-fill: color-mix(in srgb, var(--foreground, #ecebf5) 12%, transparent);\n  --dsw-alias-interactive-bg-hover: color-mix(in srgb, var(--foreground, #ecebf5) 7%, transparent);\n  --dsw-alias-label-primary: var(--ui-foreground, var(--foreground, #ecebf5));\n  --dsw-alias-label-secondary: var(--os-muted);\n  --dsw-alias-markdown-code-block: color-mix(in srgb, #000 38%, transparent);\n  --dsw-alias-markdown-inline-code: color-mix(in srgb, var(--foreground, #ecebf5) 10%, transparent);\n  --dsw-alias-state-business-primary: var(--os-accent);\n  --dsw-alias-state-error-primary: #f87171;\n  --dsw-alias-state-success-primary: #4ade80;\n  --dsw-alias-state-warn-label: #fbbf24;\n  --dsw-alias-static-white: #ffffff;\n  --dsw-font-family: var(--ui-font-family, inherit);\n  --dsw-specific-sidebar-fill: color-mix(in srgb, #000 22%, transparent);\n  --dsw-specific-tip: color-mix(in srgb, var(--foreground, #ecebf5) 5%, transparent);\n\n  /* The upstream surface is `display:contents` and lets the HOST's conversation\n     scroll container become the grid (tree | editor | native chat). A pane here\n     only owns the first two columns — the native chat sits in the pane next to\n     it — so this host is that grid, with the upstream column widths. */\n  display: grid;\n  /* Columns are user-resizable: the two seams are real grid tracks, so a\n     drag rewrites --os-tree-w / --os-chat-w and the editor takes the rest. */\n  grid-template-columns: var(--os-tree-w, 210px) 7px minmax(0, 1fr) 7px var(--os-chat-w, 380px);\n  grid-template-rows: 40px minmax(0, 1fr);\n  box-sizing: border-box;\n  min-height: 0;\n  height: 100%;\n  overflow: hidden;\n  color: var(--dsw-alias-label-primary);\n  background: var(--dsw-alias-bg-base);\n  font-family: var(--dsw-font-family);\n}\n.ink-host > .ink-split-surface{ display: contents; }\n/* Upstream hides the tree below 720px and swaps in a compact bar; in a pane the\n   tree stays available (the user picked this width) — keep its toggle working. */\n.ink-host[data-story-files=\"closed\"] > .ink-split-surface > .ink-tree{ display: none; }\n.ink-host[data-story-files=\"closed\"]{ grid-template-columns: minmax(0, 1fr) 7px var(--os-chat-w, 380px); }\n.ink-host[data-story-files=\"closed\"] > .ink-split-surface > .ink-resizer:first-of-type{ display: none; }\n/* The seam tracks draw the rules now, so the columns drop their own borders. */\n.ink-host > .ink-split-surface > .ink-tree{ border-right: 0; }\n\n/* The seam: a 1px rule centred in a 7px grab zone. */\n.ink-resizer{ position: relative; cursor: col-resize; background: transparent; }\n.ink-resizer::after{\n  content: \"\"; position: absolute; inset: 0 auto 0 3px; width: 1px;\n  background: var(--os-border); transition: background .12s, width .12s, left .12s;\n}\n.ink-resizer:hover::after, .ink-resizer[data-dragging=\"true\"]::after{\n  left: 2px; width: 3px; background: var(--os-accent);\n}\n\n.ink-bridge-marker { display: none; }\n.ink-welcome {\n  box-sizing: border-box;\n  order: -1;\n  flex-shrink: 0;\n  width: min(640px, calc(100% - 32px));\n  max-height: 45%;\n  overflow-y: auto;\n  margin: 16px auto 0;\n  padding: 20px 24px;\n  border: 1px solid var(--dsw-alias-border-l2);\n  border-radius: 12px;\n  color: var(--dsw-alias-label-primary);\n  background: var(--dsw-alias-bg-base);\n  font: 14px/1.7 var(--dsw-font-family);\n  overflow-wrap: anywhere;\n}\n.ink-welcome h2 { margin: 0; font-size: 20px; }\n.ink-welcome p { margin: 8px 0 0; }\n.ink-welcome ol { margin: 12px 0; padding-left: 24px; }\n.ink-welcome code,\n.ink-plugin-config code {\n  padding: 1px 5px;\n  border-radius: 4px;\n  background: var(--dsw-alias-markdown-inline-code);\n  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;\n}\n.ink-welcome-header {\n  display: flex;\n  flex-wrap: wrap;\n  align-items: center;\n  justify-content: space-between;\n  gap: 8px 12px;\n  margin-bottom: 8px;\n}\n.ink-welcome-dismiss {\n  min-height: 28px;\n  flex: none;\n  border: 1px solid var(--dsw-alias-border-l2);\n  border-radius: 999px;\n  color: var(--dsw-alias-label-secondary);\n  background: var(--dsw-alias-bg-base);\n  padding: 3px 11px;\n  cursor: pointer;\n  font: 12px/1.4 var(--dsw-font-family);\n}\n.ink-welcome-dismiss:hover:not(:disabled) { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-hover); }\n.ink-welcome-dismiss:focus-visible,\n.ink-plugin-switch:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 2px; }\n.ink-welcome-dismiss:disabled,\n.ink-plugin-switch:disabled { opacity: .5; cursor: default; }\n.ink-welcome-note { color: var(--dsw-alias-label-secondary); font-size: 12px; }\n.ink-welcome-starters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 12px 0; }\n.ink-welcome-starter {\n  display: flex;\n  flex-direction: column;\n  align-items: flex-start;\n  gap: 3px;\n  min-width: 0;\n  padding: 10px 12px;\n  border: 1px solid var(--dsw-alias-border-l2);\n  border-radius: 9px;\n  color: var(--dsw-alias-label-primary);\n  background: var(--dsw-alias-bg-layer-1);\n  text-align: left;\n  cursor: pointer;\n  font: 13px/1.45 var(--dsw-font-family);\n  transition: border-color .15s ease, background-color .15s ease;\n}\n.ink-welcome-starter:hover { border-color: var(--dsw-alias-state-business-primary); background: var(--dsw-alias-interactive-bg-hover); }\n.ink-welcome-starter:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 2px; }\n.ink-welcome-starter strong { font-size: 13.5px; font-weight: 600; }\n.ink-welcome-starter span { color: var(--dsw-alias-label-secondary); font-size: 11.5px; }\n.ink-welcome-starter code { margin-top: 2px; font-size: 11px; color: var(--dsw-alias-state-business-primary); }\n.ink-welcome-details { margin-top: 8px; font-size: 12.5px; color: var(--dsw-alias-label-secondary); }\n.ink-welcome-details summary { cursor: pointer; font-weight: 500; color: var(--dsw-alias-label-primary); }\n.ink-welcome-details ol { margin: 8px 0 4px; padding-left: 20px; }\n@media (max-width: 460px) {\n  .ink-welcome-starters { grid-template-columns: minmax(0, 1fr); }\n}\n.ink-plugin-config {\n  box-sizing: border-box;\n  display: grid;\n  gap: 8px;\n  padding: 14px 16px;\n  border: 1px solid var(--dsw-alias-border-l2);\n  border-radius: 10px;\n  color: var(--dsw-alias-label-primary);\n  background: var(--dsw-alias-bg-layer-1);\n  font: 13px/1.55 var(--dsw-font-family);\n}\n.ink-plugin-config-row {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 14px;\n}\n.ink-plugin-config-copy { display: grid; min-width: 0; gap: 3px; }\n.ink-plugin-config-copy strong { font-size: 13px; font-weight: 600; }\n.ink-plugin-config-copy span { color: var(--dsw-alias-label-secondary); font-size: 12px; }\n.ink-plugin-switch {\n  position: relative;\n  width: 38px;\n  height: 22px;\n  flex: none;\n  padding: 2px;\n  border: 1px solid var(--dsw-alias-border-l2);\n  border-radius: 999px;\n  background: var(--dsw-alias-bg-base);\n  cursor: pointer;\n  transition: background-color .15s ease, border-color .15s ease;\n}\n.ink-plugin-switch[aria-checked=\"true\"] {\n  border-color: var(--dsw-alias-state-business-primary);\n  background: var(--dsw-alias-state-business-primary);\n}\n.ink-plugin-switch > i {\n  display: block;\n  width: 16px;\n  height: 16px;\n  border-radius: 50%;\n  background: var(--dsw-alias-label-secondary);\n  transition: transform .15s ease, background-color .15s ease;\n}\n.ink-plugin-switch[aria-checked=\"true\"] > i { transform: translateX(16px); background: #fff; }\n.ink-plugin-config-error { margin: 0; color: var(--dsw-alias-state-error-primary); font-size: 12px; }\n.ink-split-surface { display: contents; font-family: var(--dsw-font-family); }\n\n/* Collapsed, the plugin owns nothing but this control: DSH renders the\n   conversation exactly as it does without the plugin installed. The launcher is\n   fixed to the conversation column's own corner, which the bridge publishes,\n   because the surrounding shell is not ours to place things in. */\n.ink-launcher {\n  box-sizing: border-box;\n  display: flex;\n  position: fixed;\n  z-index: 9;\n  top: calc(var(--ink-seam-top, 0px) + 10px);\n  right: calc(var(--ink-seam-right, 0px) + 14px);\n  min-height: 28px;\n  align-items: center;\n  gap: 6px;\n  border: 1px solid var(--dsw-alias-border-l2);\n  border-radius: 999px;\n  color: var(--dsw-alias-label-secondary);\n  background: var(--dsw-alias-bg-base);\n  padding: 3px 11px;\n  cursor: pointer;\n  font-family: var(--dsw-font-family);\n  font-size: 12px;\n  line-height: 20px;\n}\n.ink-launcher b { font-weight: 500; }\n.ink-launcher:hover { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-hover); }\n.ink-launcher:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 2px; }\n\n/* DSH documents every [data-slot] wrapper as a stable addressable styling\n   seam. The official Session body and composer stay mounted; this only turns\n   their scroll host into a three-column writing surface. */\n[data-conversation-scroll]:has(> [data-slot=\"conversation.session\"] > .ink-split-surface[data-open=\"true\"]) {\n  --os-border: var(--dsw-alias-border-l2);\n  --os-muted: var(--dsw-alias-label-secondary);\n  display: grid;\n  grid-template-columns: clamp(184px, 16%, 200px) minmax(240px, 1fr) clamp(408px, 40%, 520px);\n  grid-template-rows: minmax(0, 1fr);\n  min-height: 0;\n  overflow-x: hidden;\n  overflow-y: auto;\n  position: relative;\n  scrollbar-gutter: stable;\n  scroll-padding-bottom: calc(max(var(--dsh-composer-height, 152px), var(--ink-composer-height, 0px)) + 16px);\n}\n\n/* Keep the final Chat flow above the overlapping official Composer. */\n[data-conversation-scroll]:has(> [data-slot=\"conversation.session\"] > .ink-split-surface[data-open=\"true\"])\n  > [data-slot=\"conversation.session\"] > :not(.ink-split-surface) {\n  grid-column: 3;\n  grid-row: 1;\n  min-width: 0;\n  min-height: 100%;\n  border-left: 1px solid var(--os-border);\n}\n\n/* DSH 0.1.7 nests a data-chat-flow inside every step-process group; only the top-level flow needs room. */\n[data-conversation-scroll]:has(> [data-slot=\"conversation.session\"] > .ink-split-surface[data-open=\"true\"])\n  [data-chat-flow]:not([data-step-process-content]) {\n  padding-bottom: calc(max(var(--dsh-composer-height, 152px), var(--ink-composer-height, 0px)) + 16px);\n}\n\n[data-conversation-scroll]:has(> [data-slot=\"conversation.session\"] > .ink-split-surface[data-open=\"true\"])\n  > [data-composer-seat] {\n  grid-column: 3;\n  grid-row: 1;\n  align-self: start;\n  min-width: 0;\n  width: 100%;\n  position: sticky;\n  top: calc(var(--ink-scroll-height, 720px) - max(var(--dsh-composer-height, 152px), var(--ink-composer-height, 0px)));\n  bottom: auto;\n}\n\n/* Game mode keeps the official Conversation on the right but merges the two\n   creator columns into one playable Studio. */\n[data-conversation-scroll][data-ink-workbench=\"game\"]:has(> [data-slot=\"conversation.session\"] > .ink-split-surface[data-open=\"true\"]) {\n  --game-stage: #0d100e;\n  --game-stage-raised: #161a17;\n  --game-accent: var(--dsw-alias-state-business-primary);\n  --game-warning: #f4bd55;\n  --game-danger: #f06b63;\n  grid-template-columns: minmax(0, 1fr) clamp(400px, 34%, 520px);\n  overflow: hidden;\n}\n\n[data-conversation-scroll][data-ink-workbench=\"game\"]:has(> [data-slot=\"conversation.session\"] > .ink-split-surface[data-open=\"true\"])\n  > [data-slot=\"conversation.session\"] > :not(.ink-split-surface),\n[data-conversation-scroll][data-ink-workbench=\"game\"]:has(> [data-slot=\"conversation.session\"] > .ink-split-surface[data-open=\"true\"])\n  > [data-composer-seat] { grid-column: 2; }\n\n/* DSH 0.1.2 lays two 40px column-resize strips (z-index 8) over the whole\n   conversation area. The workbench replaces that column geometry, so the strip\n   no longer marks a real column seam here — it just swallows clicks on the\n   right edge of the file tree. The creator panes take the clicks back. */\n.ink-tree,\n.ink-editor {\n  box-sizing: border-box;\n  grid-row: 1;\n  position: sticky;\n  z-index: 9;\n  top: 0;\n  align-self: start;\n  min-width: 0;\n  min-height: 0;\n  height: 100%;\n  color: inherit;\n  background: var(--dsw-alias-bg-base);\n}\n\n.oh-game-studio {\n  box-sizing: border-box;\n  display: flex;\n  grid-column: 1;\n  grid-row: 1;\n  position: sticky;\n  z-index: 9;\n  top: 0;\n  min-width: 0;\n  min-height: 0;\n  height: 100%;\n  align-self: start;\n  overflow: hidden;\n  flex-direction: column;\n  border-right: 1px solid var(--os-border);\n  color: var(--dsw-alias-label-primary);\n  background: var(--dsw-alias-bg-base);\n}\n.oh-game-studio[hidden] { display: none; }\n\n.oh-game-toolbar {\n  box-sizing: border-box;\n  display: grid;\n  min-height: 56px;\n  flex: none;\n  grid-template-columns: auto minmax(160px, 1fr) auto;\n  align-items: center;\n  gap: 9px;\n  padding: 8px 12px;\n  border-bottom: 1px solid var(--os-border);\n  background: var(--dsw-alias-bg-base);\n}\n\n.oh-game-mode-tabs {\n  display: flex;\n  margin-right: 2px;\n  padding-right: 9px;\n  border-right: 1px solid var(--os-border);\n}\n.oh-game-mode-tabs button {\n  min-width: 42px;\n  min-height: 36px;\n  border: 0;\n  border-radius: 5px;\n  color: var(--os-muted);\n  background: transparent;\n  padding: 4px 7px;\n  cursor: pointer;\n  white-space: nowrap;\n  font: 11px/1 var(--dsw-font-family);\n}\n.oh-game-mode-tabs button:hover { color: var(--dsw-alias-label-primary); }\n.oh-game-mode-tabs button[aria-selected=\"true\"] { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-button-ghost-active-fill); font-weight: 500; }\n\n.oh-game-project { display: flex; min-width: 0; align-items: center; gap: 7px; color: var(--os-muted); font-size: 11px; }\n.oh-game-project > span { flex: none; }\n.oh-game-project select {\n  min-width: 0;\n  max-width: 360px;\n  min-height: 36px;\n  flex: 1;\n  overflow: hidden;\n  border: 1px solid var(--os-border);\n  border-radius: 8px;\n  color: var(--dsw-alias-label-primary);\n  background: var(--dsw-alias-bg-base);\n  padding: 6px 28px 6px 9px;\n  text-overflow: ellipsis;\n  font: inherit;\n  font-weight: 500;\n}\n.oh-game-project select:focus-visible,\n.oh-game-mode-tabs button:focus-visible,\n.oh-game-tabs button:focus-visible,\n.oh-game-preview-status button:focus-visible,\n.oh-game-mobile-switcher button:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 1px; }\n\n.oh-game-tabs,\n.oh-game-mobile-switcher {\n  display: flex;\n  padding: 2px;\n  border: 1px solid var(--os-border);\n  border-radius: 9px;\n  background: var(--dsw-alias-bg-base);\n}\n.oh-game-tabs button,\n.oh-game-mobile-switcher button {\n  min-width: 56px;\n  min-height: 36px;\n  border: 0;\n  border-radius: 6px;\n  color: var(--os-muted);\n  background: transparent;\n  cursor: pointer;\n  font: 12px/1 var(--dsw-font-family);\n}\n.oh-game-tabs button:hover,\n.oh-game-mobile-switcher button:hover { color: var(--dsw-alias-label-primary); }\n.oh-game-tabs button[aria-selected=\"true\"],\n.oh-game-mobile-switcher button[aria-selected=\"true\"] { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-button-ghost-active-fill); box-shadow: 0 1px 2px rgb(0 0 0 / 7%); font-weight: 600; }\n.oh-game-panels,\n.oh-game-panel {\n  display: flex;\n  min-width: 0;\n  min-height: 0;\n  flex: 1;\n  overflow: hidden;\n  flex-direction: column;\n}\n.oh-game-panel[hidden] { display: none; }\n\n.oh-game-preview-shell {\n  display: grid;\n  min-width: 0;\n  min-height: 0;\n  flex: 1;\n  grid-template-rows: 40px minmax(0, 1fr);\n  position: relative;\n  overflow: hidden;\n  border-top: 2px solid var(--game-accent);\n  background-color: var(--game-stage);\n}\n.oh-game-preview-shell[data-state=\"building\"] { border-top-color: var(--game-warning); animation: oh-game-build-line 1.4s linear infinite; }\n.oh-game-preview-shell[data-state=\"error\"] { border-top-color: var(--game-danger); }\n.oh-game-preview-status {\n  display: flex;\n  min-width: 0;\n  align-items: center;\n  justify-content: space-between;\n  gap: 12px;\n  padding: 0 10px 0 12px;\n  color: rgb(244 248 240 / 76%);\n  background: var(--game-stage-raised);\n  font-size: 11px;\n}\n.oh-game-runtime-state { display: inline-flex; overflow: hidden; min-width: 0; align-items: center; gap: 7px; text-overflow: ellipsis; white-space: nowrap; }\n.oh-game-runtime-state > i { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--dsw-alias-state-success-primary, #45b96f); }\n.oh-game-preview-shell[data-state=\"loading\"] .oh-game-runtime-state > i { background: rgb(255 255 255 / 42%); box-shadow: none; }\n.oh-game-preview-shell[data-state=\"building\"] .oh-game-runtime-state > i { background: var(--game-warning); }\n.oh-game-preview-shell[data-state=\"error\"] .oh-game-runtime-state > i { background: var(--game-danger); }\n.oh-game-preview-status > div { display: flex; flex: none; gap: 6px; }\n.oh-game-preview-status button {\n  min-height: 36px;\n  border: 1px solid rgb(255 255 255 / 14%);\n  border-radius: 6px;\n  color: rgb(255 255 255 / 84%);\n  background: rgb(255 255 255 / 5%);\n  padding: 3px 8px;\n  cursor: pointer;\n  font: inherit;\n}\n.oh-game-preview-status button:hover { background: rgb(255 255 255 / 11%); }\n.oh-game-reload { display: inline-flex; align-items: center; gap: 5px; }\n.oh-game-reload b { font: inherit; font-weight: 500; }\n.oh-game-iframe-stage { position: relative; display: grid; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; background: var(--game-stage); }\n.oh-game-preview-shell iframe { width: 100%; height: 100%; min-width: 0; min-height: 0; border: 0; background: var(--game-stage); }\n.oh-game-runtime-error { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; border-bottom: 1px solid color-mix(in srgb, var(--game-danger) 35%, var(--os-border)); color: var(--dsw-alias-label-primary); background: color-mix(in srgb, var(--game-danger) 10%, var(--dsw-alias-bg-base)); font-size: 11px; }\n.oh-game-runtime-error-copy { display: flex; min-width: 0; flex-direction: column; gap: 2px; }\n.oh-game-runtime-error-copy strong { color: var(--dsw-alias-state-error-primary, var(--game-danger)); font-weight: 600; }\n.oh-game-runtime-error-copy span { display: -webkit-box; overflow: hidden; color: var(--dsw-alias-label-secondary); -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }\n.oh-game-runtime-error-list { margin: 6px 0 0; padding-left: 18px; max-height: 120px; overflow: auto; color: var(--dsw-alias-label-secondary); font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }\n.oh-game-runtime-error-list li { margin: 2px 0; overflow-wrap: anywhere; }\n.oh-game-workspace-error { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; border-bottom: 1px solid color-mix(in srgb, var(--game-danger) 35%, var(--os-border)); color: var(--dsw-alias-state-error-primary, var(--game-danger)); background: color-mix(in srgb, var(--game-danger) 10%, var(--dsw-alias-bg-base)); font-size: 12px; }\n.oh-game-workspace-error button { flex: none; min-height: 26px; border: 1px solid var(--os-border); border-radius: 5px; padding: 2px 9px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); cursor: pointer; font: inherit; }\n.oh-game-runtime-error-actions { display: flex; flex: none; align-items: center; gap: 6px; }\n.oh-game-runtime-error-actions button { min-height: 26px; border: 1px solid var(--os-border); border-radius: 5px; padding: 2px 8px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); cursor: pointer; font: inherit; }\n.oh-game-error-overlay { position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 24px; color: var(--dsw-alias-label-primary); background: color-mix(in srgb, var(--dsw-alias-bg-base) 92%, transparent); text-align: center; }\n.oh-game-error-overlay p { margin: 0; max-width: 420px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.6; }\n.oh-game-error-overlay > div { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }\n.oh-game-error-overlay button { min-height: 30px; border: 1px solid var(--os-border); border-radius: 6px; padding: 4px 10px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-1); cursor: pointer; font: 12px/1.4 var(--dsw-font-family); }\n.oh-game-focus-hint { flex: none; margin-left: auto; color: rgb(255 255 255 / 52%); font-size: 10px; white-space: nowrap; }\n.oh-game-focus-hint[data-focused] { color: var(--game-accent); }\n.oh-game-studio[data-oh-game-narrow] .oh-game-focus-hint { display: none; }\n\n.oh-game-preview-empty,\n.oh-game-design-empty {\n  display: grid;\n  max-width: 560px;\n  margin: auto;\n  padding: 36px;\n  place-items: center;\n  gap: 8px;\n  color: var(--os-muted);\n  text-align: center;\n  line-height: 1.65;\n}\n.oh-game-preview-empty { width: 100%; max-width: none; min-height: 0; flex: 1; box-sizing: border-box; align-content: center; color: rgb(244 248 240 / 70%); background: var(--game-stage); }\n.oh-game-preview-empty > span { color: var(--game-accent); font-size: 30px; }\n.oh-game-preview-empty strong,\n.oh-game-design-empty strong { color: inherit; font-size: 15px; }\n.oh-game-preview-empty p,\n.oh-game-design-empty p { margin: 0; }\n.oh-game-preview-empty code,\n.oh-game-design-empty code { font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }\n.oh-game-prompt-example { display: grid; max-width: 560px; gap: 4px; margin-top: 8px; padding: 10px 12px; border: 1px solid var(--os-border); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); text-align: left; }\n.oh-game-prompt-example span { color: var(--game-accent); font-size: 10px; font-weight: 600; }\n.oh-game-prompt-example q { color: var(--dsw-alias-label-secondary); quotes: none; font-size: 11px; }\n\n.oh-game-source { box-sizing: border-box; min-height: 0; flex: 1; overflow: auto; margin: 0; padding: 18px 22px 48px; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-markdown-code-block); white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.65 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }\n\n.oh-game-mobile-switcher { display: none; }\n\n@keyframes oh-game-build-line { 50% { border-top-color: var(--game-accent); } }\n\n.ink-tree {\n  grid-column: 1;\n  overflow: auto;\n  padding: 14px 10px 24px;\n  border-right: 1px solid var(--os-border);\n  background: var(--dsw-specific-sidebar-fill);\n}\n\n.ink-editor {\n  display: flex;\n  grid-column: 2;\n  overflow: hidden;\n  flex-direction: column;\n}\n\n.ink-brand,\n.ink-editor header {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 12px;\n}\n\n.ink-brand { min-height: 28px; gap: 4px; padding: 0 2px 8px 4px; font-size: 13px; font-weight: 500; white-space: nowrap; }\n.ink-brand-cluster { display: flex; min-width: 0; align-items: center; gap: 5px; }\n.ink-brand-cluster strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: inherit; }\n.ink-kind { flex: none; padding: 1px 6px; border-radius: 5px; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-button-ghost-active-fill); font-size: 11px; line-height: 16px; font-weight: 500; }\n\n.ink-brand button,\n.ink-save {\n  border: 1px solid var(--dsw-alias-border-l2);\n  border-radius: 999px;\n  color: var(--dsw-alias-label-secondary);\n  background: var(--dsw-alias-bg-base);\n  padding: 3px 9px;\n  cursor: pointer;\n  font: inherit;\n}\n\n.ink-brand button { display: grid; width: 28px; height: 28px; place-items: center; border: 0; padding: 0; background: transparent; font-size: 16px; }\n.ink-brand button:hover,\n.ink-save:hover:not(:disabled) { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-hover); }\n.ink-brand button:focus-visible,\n.ink-save:focus-visible,\n.ink-mode-tabs button:focus-visible,\n.ink-editor-tabs button:focus-visible,\n.ink-project-nav button:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: -2px; }\n.ink-save:disabled { opacity: .48; cursor: default; }\n.ink-save[data-dirty] { border-color: var(--dsw-alias-state-business-primary); color: #fff; background: var(--dsw-alias-state-business-primary); }\n.ink-save[data-dirty]:hover:not(:disabled) { color: #fff; background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 88%, #000); }\n\n.ink-brand-actions { display: flex; flex: none; align-items: center; gap: 2px; }\n\n.oh-workbench-cluster { display: flex; min-width: 0; align-items: center; gap: 6px; }\n.oh-workbench-collapse {\n  display: grid;\n  width: 28px;\n  height: 28px;\n  flex: none;\n  place-items: center;\n  border: 0;\n  border-radius: 5px;\n  color: var(--os-muted);\n  background: transparent;\n  padding: 0;\n  cursor: pointer;\n  font: inherit;\n  font-size: 16px;\n}\n.oh-workbench-collapse:hover { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-hover); }\n.oh-workbench-collapse:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: -2px; }\n\n.ink-workbench-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 0 4px 8px; }\n.ink-workbench-nav .ink-mode-tabs { flex: 1 0 100%; min-width: 0; margin: 0; box-sizing: border-box; }\n.ink-workbench-nav .oh-workbench-settings-toggle { margin-left: auto; }\n.oh-workbench-settings-toggle { flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 5px; color: var(--os-muted); background: transparent; cursor: pointer; font: 16px var(--dsw-font-family); }\n.oh-workbench-settings-toggle:hover { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-hover); }\n.oh-workbench-settings-toggle:focus-visible,\n.oh-workbench-settings button:focus-visible,\n.oh-workbench-settings input:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 2px; }\n.oh-workbench-settings { box-sizing: border-box; width: min(440px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; padding: 0; border: 1px solid var(--os-border); border-radius: 10px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); font: 13px/1.6 var(--dsw-font-family); }\n.oh-workbench-settings::backdrop { background: rgb(0 0 0 / 30%); }\n.oh-workbench-settings-body { padding: 20px; }\n.oh-workbench-settings-body > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }\n.oh-workbench-settings h2 { margin: 0; font-size: 16px; }\n.oh-workbench-settings h3 { margin: 20px 0 8px; font-size: 13px; }\n.oh-workbench-settings p { margin: 8px 0; color: var(--os-muted); }\n.oh-workbench-settings fieldset { min-width: 0; margin: 16px 0 0; padding: 0; border: 0; }\n.oh-workbench-settings legend { font-weight: 500; }\n.oh-workbench-settings-options { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0; }\n.oh-workbench-settings-options label { display: flex; align-items: center; gap: 8px; padding: 8px; border: 1px solid var(--os-border); border-radius: 6px; cursor: pointer; }\n.oh-workbench-settings input { accent-color: var(--dsw-alias-state-business-primary); }\n.oh-workbench-settings button { padding: 4px 10px; border: 1px solid var(--os-border); border-radius: 5px; color: inherit; background: var(--dsw-alias-bg-layer-1); cursor: pointer; font: inherit; }\n.oh-workbench-settings-body > header > button { border: 0; background: transparent; font-size: 18px; }\n\n.ink-mode-tabs { display: flex; margin: 0 4px 8px; padding: 2px; border: 1px solid var(--os-border); border-radius: 7px; background: var(--dsw-alias-bg-layer-1); }\n\n.ink-mode-tabs button,\n.ink-editor-tabs button {\n  position: relative;\n  min-height: 24px;\n  flex: 1;\n  border: 0;\n  color: var(--os-muted);\n  background: transparent;\n  border-radius: 5px;\n  cursor: pointer;\n  font: inherit;\n  font-size: 11px;\n}\n\n.ink-mode-tabs button:hover,\n.ink-editor-tabs button:hover { color: var(--dsw-alias-label-primary); }\n.ink-mode-tabs button[aria-selected=\"true\"],\n.ink-editor-tabs button[aria-selected=\"true\"] { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); box-shadow: 0 1px 2px rgb(0 0 0 / 8%); font-weight: 500; }\n\n.ink-file-group,\n.ink-file-folder { margin: 0; }\n.ink-file-group > summary,\n.ink-file-folder > summary {\n  display: flex;\n  align-items: center;\n  gap: 5px;\n  min-height: 26px;\n  padding: 0 7px;\n  border-radius: 6px;\n  color: var(--os-muted);\n  cursor: pointer;\n  list-style: none;\n  font-size: 11px;\n  font-weight: 600;\n}\n.ink-file-folder > summary { padding-left: min(calc(7px + var(--ink-indent, 0px)), 49px); }\n.ink-file-group > summary { margin-top: 3px; }\n.ink-file-group > summary::-webkit-details-marker,\n.ink-file-folder > summary::-webkit-details-marker { display: none; }\n.ink-file-group > summary::before,\n.ink-file-folder > summary::before { width: 8px; content: \"›\"; transform: rotate(0); transition: transform .12s ease; }\n.ink-file-group[open] > summary::before,\n.ink-file-folder[open] > summary::before { transform: rotate(90deg); }\n.ink-file-group > summary:hover,\n.ink-file-folder > summary:hover { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-hover); }\n.ink-file-group > summary span,\n.ink-file-folder > summary span { margin-left: auto; color: var(--dsw-alias-label-secondary); font-weight: 400; }\n\n.ink-project-nav button {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 6px;\n  width: 100%;\n  overflow: hidden;\n  padding: 6px 8px 6px min(calc(14px + var(--ink-indent, 0px)), 56px);\n  border: 0;\n  border-radius: 6px;\n  color: inherit;\n  background: transparent;\n  text-align: left;\n  cursor: pointer;\n  font: inherit;\n  font-size: 12px;\n}\n.ink-project-nav button > span { overflow: hidden; min-width: 0; flex: 1; text-overflow: ellipsis; white-space: nowrap; }\n.ink-dirty-dot { width: 5px; height: 5px; flex: none; border-radius: 50%; background: var(--dsw-alias-state-business-primary); }\n.ink-compact-bar { display: none; flex: none; align-items: center; gap: 6px; padding: 6px 116px 6px 8px; border-bottom: 1px solid var(--os-border); background: var(--dsw-alias-bg-base); }\n.ink-compact-bar .ink-mode-tabs { margin: 0; flex: none; }\n.ink-compact-bar .ink-mode-tabs button { padding-inline: 6px; }\n.ink-files-toggle { display: inline-flex; flex: none; align-items: center; min-height: 26px; padding: 2px 8px; border: 1px solid var(--os-border); border-radius: 6px; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-base); cursor: pointer; font: 11px/1.3 var(--dsw-font-family); }\n.ink-files-toggle[aria-expanded=\"true\"] { color: var(--dsw-alias-state-business-primary); border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 40%, var(--os-border)); }\n.ink-project-nav button:hover { background: var(--dsw-alias-interactive-bg-hover); }\n.ink-project-nav button[aria-current=\"page\"] { font-weight: 500; color: var(--dsw-alias-state-business-primary); background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 8%, transparent); }\n.ink-project-nav button[data-missing] { color: var(--dsw-alias-state-warn-label); }\n.ink-project-nav button[data-agent-target] { box-shadow: inset 2px 0 var(--dsw-alias-state-business-primary); }\n\n.ink-editor > header {\n  min-height: 44px;\n  flex: none;\n  padding: 0 14px;\n  border-bottom: 1px solid var(--os-border);\n}\n\n.ink-editor-path {\n  overflow: hidden;\n  min-width: 0;\n  flex: 1;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n  font-size: 12px;\n  color: var(--os-muted);\n}\n.ink-editor-path > span { overflow: hidden; display: block; text-overflow: ellipsis; }\n.ink-editor-path > strong { display: none; overflow: hidden; text-overflow: ellipsis; font: inherit; }\n.ink-editor-breadcrumb { font-style: normal; color: var(--os-muted); }\n.ink-editor-filename { font-weight: 500; color: var(--dsw-alias-label-primary); }\n.ink-sidebar-toggle { display: grid; width: 28px; height: 28px; flex: none; place-items: center; border: 0; border-radius: 5px; padding: 0; color: var(--os-muted); background: transparent; cursor: pointer; font: 14px/1 var(--dsw-font-family); }\n.ink-sidebar-toggle:hover { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-hover); }\n.ink-sidebar-toggle:focus-visible,\n.ink-chapter-step:focus-visible,\n.ink-chapter-nav button:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 1px; }\n.ink-chapter-steps { display: flex; flex: none; align-items: center; gap: 4px; }\n.ink-chapter-step,\n.ink-chapter-nav button { min-height: 24px; border: 1px solid var(--os-border); border-radius: 6px; padding: 2px 8px; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-base); cursor: pointer; font: 11px/1.3 var(--dsw-font-family); white-space: nowrap; }\n.ink-chapter-step:hover:not(:disabled),\n.ink-chapter-nav button:hover:not(:disabled) { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-hover); }\n.ink-chapter-step:disabled,\n.ink-chapter-nav button:disabled { opacity: .45; cursor: default; }\n.ink-chapter-nav { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 16px; border-top: 1px solid var(--os-border); background: var(--dsw-alias-bg-base); color: var(--os-muted); font-size: 11.5px; }\n.ink-chapter-nav span { font-variant-numeric: tabular-nums; }\n.ink-word-count { flex: none; color: var(--os-muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }\n.ink-saved-pill { flex: none; color: var(--dsw-alias-state-success-primary); font-size: 11px; white-space: nowrap; }\n\n.ink-editor-actions { display: flex; flex: none; align-items: center; gap: 8px; }\n.ink-editor-tabs {\n  display: flex;\n  padding: 2px;\n  border: 1px solid var(--os-border);\n  border-radius: 7px;\n  background: var(--dsw-alias-bg-layer-1);\n}\n.ink-editor-tabs button { min-height: 24px; padding: 0 9px; border-radius: 5px; font-size: 11px; }\n.ink-save { min-height: 28px; }\n\n.ink-editor textarea {\n  box-sizing: border-box;\n  width: 100%;\n  min-height: 0;\n  flex: 1;\n  resize: none;\n  border: 0;\n  outline: 0;\n  padding: clamp(20px, 6%, 48px) clamp(22px, 10%, 84px) 48px;\n  color: var(--dsw-alias-label-primary);\n  background: transparent;\n  font: 16px/1.9 ui-serif, \"Songti SC\", \"STSong\", Georgia, serif;\n}\n.ink-editor textarea[data-format=\"prose\"] {\n  padding-inline: max(24px, calc((100% - 42rem) / 2));\n}\n.ink-editor textarea[data-format=\"structured\"] {\n  tab-size: 2;\n  font: 13px/1.65 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;\n}\n\n.ink-markdown {\n  box-sizing: border-box;\n  width: 100%;\n  min-height: 0;\n  flex: 1;\n  overflow: auto;\n  padding: clamp(24px, 8%, 56px) clamp(24px, 10%, 92px) 64px;\n  color: var(--dsw-alias-label-primary);\n  font: 16px/1.85 ui-serif, \"Songti SC\", \"STSong\", Georgia, serif;\n  overflow-wrap: anywhere;\n}\n.ink-editor > .ink-markdown > :not(.ink-markdown-table):not(pre),\n.oh-game-document-body > .ink-markdown > :not(.ink-markdown-table):not(pre) { max-width: 42rem; margin-inline: auto; }\n.ink-markdown > :first-child { margin-top: 0; }\n.ink-markdown > :last-child { margin-bottom: 0; }\n.ink-markdown h1,\n.ink-markdown h2,\n.ink-markdown h3,\n.ink-markdown h4,\n.ink-markdown h5,\n.ink-markdown h6 { margin: 1.45em 0 .6em; font-family: var(--dsw-font-family); line-height: 1.35; letter-spacing: -.01em; }\n.ink-markdown h1 { font-size: 1.75em; }\n.ink-markdown h2 { padding-bottom: .35em; border-bottom: 1px solid var(--os-border); font-size: 1.35em; }\n.ink-markdown h3 { font-size: 1.15em; }\n.ink-markdown p { margin: .75em 0; }\n.ink-markdown ul,\n.ink-markdown ol { box-sizing: border-box; margin: .75em 0; padding-left: 1.6em; }\n.ink-markdown li { margin: .28em 0; }\n.ink-markdown .ink-task-item { list-style: none; margin-left: -1.35em; }\n.ink-task-item input { margin: 0 .55em 0 0; accent-color: var(--dsw-alias-state-business-primary); }\n.ink-markdown blockquote { box-sizing: border-box; margin: 1em 0; padding: .1em 1em; border-left: 3px solid var(--dsw-alias-state-business-primary); color: var(--dsw-alias-label-secondary); }\n/* DSH gives inline code its own alias; the block fill is a different surface. */\n.ink-markdown code { padding: .15em .4em; border-radius: 4px; background: var(--dsw-alias-markdown-inline-code); font: .86em/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; }\n.ink-markdown pre { overflow: auto; margin: 1em 0; padding: 14px 16px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-markdown-code-block); }\n.ink-markdown pre code { padding: 0; background: transparent; }\n.ink-markdown a { color: var(--dsw-alias-state-business-primary); text-decoration-thickness: 1px; text-underline-offset: 3px; }\n.ink-markdown del { color: var(--os-muted); }\n.ink-markdown-table { overflow-x: auto; margin: 1em 0; border: 1px solid var(--os-border); border-radius: 10px; }\n.ink-markdown table { width: 100%; border-collapse: collapse; font-family: ui-sans-serif, system-ui, \"PingFang SC\", sans-serif; font-size: 13px; line-height: 1.55; }\n.ink-markdown th,\n.ink-markdown td { min-width: 96px; padding: 9px 12px; border-right: 1px solid var(--os-border); border-bottom: 1px solid var(--os-border); vertical-align: top; }\n.ink-markdown th:last-child,\n.ink-markdown td:last-child { border-right: 0; }\n.ink-markdown tbody tr:last-child td { border-bottom: 0; }\n.ink-markdown th { background: var(--dsw-alias-bg-layer-1); font-weight: 600; }\n.ink-markdown hr { margin: 2em 0; border: 0; border-top: 1px solid var(--os-border); }\n.ink-markdown-image { display: block; max-width: 100%; height: auto; margin: 1em 0; border-radius: 6px; }\n.ink-markdown-empty { margin: auto; color: var(--os-muted); font-size: 13px; }\n\n.ink-jsonl {\n  box-sizing: border-box;\n  display: flex;\n  width: 100%;\n  min-height: 0;\n  flex: 1;\n  overflow: hidden;\n  flex-direction: column;\n  color: var(--dsw-alias-label-primary);\n  background: var(--dsw-alias-bg-base);\n}\n.ink-jsonl-summary { display: flex; min-height: 42px; flex: none; align-items: center; gap: 10px; padding: 0 18px; border-bottom: 1px solid var(--os-border); font-size: 12px; }\n.ink-jsonl-summary strong { font-weight: 600; }\n.ink-jsonl-summary span { color: var(--os-muted); }\n.ink-jsonl-records { overflow: auto; padding: 14px 18px 36px; }\n.ink-jsonl details,\n.ink-jsonl-error { overflow: hidden; margin-bottom: 10px; border: 1px solid var(--os-border); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); }\n.ink-jsonl summary { display: flex; min-height: 42px; align-items: center; gap: 9px; padding: 0 12px; cursor: pointer; list-style: none; font: 12px/1.4 var(--dsw-font-family); }\n.ink-jsonl summary::-webkit-details-marker { display: none; }\n.ink-jsonl summary::before { content: \"›\"; color: var(--os-muted); font-size: 16px; transition: transform .12s ease; }\n.ink-jsonl details[open] summary::before { transform: rotate(90deg); }\n.ink-jsonl summary > span { flex: none; color: var(--os-muted); font-variant-numeric: tabular-nums; }\n.ink-jsonl summary > strong { overflow: hidden; min-width: 80px; flex: 1; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }\n.ink-jsonl summary > code,\n.ink-jsonl summary > em { flex: none; padding: 2px 6px; border-radius: 5px; background: var(--dsw-alias-button-ghost-active-fill); color: var(--dsw-alias-label-secondary); font: 11px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace; font-style: normal; }\n.ink-jsonl pre { overflow: auto; max-height: 520px; margin: 0; padding: 14px 16px; border-top: 1px solid var(--os-border); background: var(--dsw-alias-markdown-code-block); color: var(--dsw-alias-label-secondary); white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }\n.ink-jsonl-error { display: grid; gap: 5px; padding: 12px; border-color: var(--dsw-alias-state-error-primary); font-size: 12px; }\n.ink-jsonl-error > strong { color: var(--dsw-alias-state-error-primary); }\n.ink-jsonl-error > span { color: var(--os-muted); }\n.ink-jsonl-error pre { margin: 3px -12px -12px; }\n\n.ink-stream,\n.ink-conflict,\n.ink-warning {\n  flex: none;\n  padding: 7px 12px;\n  border-bottom: 1px solid var(--os-border);\n  font-size: 11px;\n  line-height: 1.4;\n}\n\n.ink-stream { color: var(--dsw-alias-state-business-primary); background: var(--dsw-alias-button-ghost-active-fill); }\n.ink-stream[data-stage=\"streaming\"] { animation: ink-pulse 1.2s ease-in-out infinite alternate; }\n.ink-conflict { color: var(--dsw-alias-state-warn-label); background: var(--dsw-specific-tip); }\n.ink-conflict > div { display: flex; gap: 6px; margin-top: 6px; }\n.ink-conflict button,\n.ink-empty button {\n  border: 1px solid var(--os-border);\n  border-radius: 6px;\n  color: inherit;\n  background: var(--dsw-alias-bg-base);\n  padding: 3px 8px;\n  cursor: pointer;\n  font: inherit;\n}\n.ink-warning { color: var(--dsw-alias-state-warn-label); background: var(--dsw-specific-tip); }\n.ink-tracking-guard { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }\n.ink-tracking-guard button,\n.ink-missing-draft-actions button,\n.ink-error-boundary button { border: 1px solid var(--os-border); border-radius: 6px; color: inherit; background: var(--dsw-alias-bg-base); padding: 3px 9px; cursor: pointer; font: inherit; }\n.ink-missing-draft-panel { display: flex; min-height: 0; flex: 1; flex-direction: column; }\n.ink-missing-draft-actions { display: flex; gap: 6px; margin-top: 6px; }\n.ink-missing-draft-panel p { margin: 6px 0 0; }\n.ink-missing-draft { min-height: 0; flex: 1; }\n.ink-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 12px; }\n.ink-error-boundary { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 160px; flex: 1; padding: 24px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); text-align: center; font: 13px/1.6 var(--dsw-font-family); }\n.ink-error-boundary p { margin: 0; max-width: 440px; color: var(--os-muted); }\n.ink-error-boundary > div { display: flex; gap: 8px; }\n\n.oh-loading-state { animation: ink-pulse 1.4s ease-in-out infinite alternate; }\n@keyframes ink-pulse { to { opacity: .62; } }\n@media (prefers-reduced-motion: reduce) {\n  .ink-stream[data-stage=\"streaming\"],\n  .oh-loading-state { animation: none; }\n}\n\n.ink-empty { margin: auto; max-width: 480px; padding: 30px; color: var(--os-muted); line-height: 1.7; text-align: center; }\n.ink-error { margin: 8px; padding: 8px 10px; border-radius: 8px; color: var(--dsw-alias-state-error-primary); background: var(--dsw-specific-tip); font-size: 12px; }\n\n/* Short-drama production views are projections of the creator Markdown and\n   DSH Session state. They intentionally use only DSH semantic tokens. */\n.ink-production { min-height: 0; flex: 1; overflow: auto; background: var(--dsw-alias-bg-base); font: 12px/1.5 var(--dsw-font-family); }\n.ink-production button,\n.ink-production select { border: 1px solid var(--os-border); border-radius: 6px; color: inherit; background: var(--dsw-alias-bg-base); padding: 4px 8px; cursor: pointer; font: inherit; }\n.ink-production button:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }\n.ink-production button:disabled { opacity: .45; cursor: default; }\n.ink-production button:focus-visible,\n.ink-canvas article:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 2px; }\n.ink-production-bar,\n.ink-production-notice,\n.ink-production-actions,\n.ink-sequence-summary { display: flex; align-items: center; gap: 8px; }\n.ink-production-bar { position: sticky; z-index: 5; top: 0; justify-content: space-between; min-height: 44px; box-sizing: border-box; padding: 6px 12px; border-bottom: 1px solid var(--os-border); background: color-mix(in srgb, var(--dsw-alias-bg-base) 94%, transparent); backdrop-filter: blur(12px); }\n.ink-production-tabs { display: flex; align-self: stretch; gap: 16px; }\n.ink-production-tabs button { position: relative; border: 0; border-radius: 0; padding: 0; background: transparent; color: var(--os-muted); }\n.ink-production-tabs button[aria-selected=\"true\"] { color: var(--dsw-alias-label-primary); }\n.ink-production-tabs button[aria-selected=\"true\"]::after { position: absolute; right: 0; bottom: -6px; left: 0; height: 2px; border-radius: 2px; background: var(--dsw-alias-state-business-primary); content: \"\"; }\n.ink-production-meta { display: flex; align-items: center; gap: 8px; }\n.ink-production-meta > button { padding-block: 2px; color: var(--os-muted); }\n.ink-production-summary { color: var(--os-muted); white-space: nowrap; }\n.ink-production-notice { justify-content: space-between; margin: 8px 12px 0; padding: 7px 9px; border: 1px solid var(--os-border); border-radius: 7px; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-layer-1); }\n.ink-production-notice button { border: 0; background: transparent; }\n.ink-shot-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); align-items: start; gap: 12px; }\n.ink-shot-card,\n.ink-asset-card,\n.ink-task-board > article { min-width: 0; overflow: hidden; border: 1px solid var(--os-border); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); }\n.ink-shot-card:focus-visible,\n.ink-asset-card:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 2px; }\n.ink-shot-card[data-selected],\n.ink-asset-card[data-selected] { border-color: var(--dsw-alias-state-business-primary); background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 4%, var(--dsw-alias-bg-layer-1)); }\n.ink-media-preview { display: block; width: 100%; height: 168px; border-radius: 7px; background: var(--dsw-alias-bg-base); object-fit: contain; }\n.ink-media-document { display: grid; min-height: 0; flex: 1; overflow: auto; place-items: center; padding: 24px; }\n.ink-media-document img,\n.ink-media-document video { display: block; max-width: 100%; max-height: 100%; object-fit: contain; }\n.ink-media-document audio { width: min(520px, 100%); }\n.ink-version-strip { display: flex; gap: 5px; overflow-x: auto; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--os-border); }\n.ink-version-strip > button { position: relative; width: 64px; min-width: 64px; padding: 2px; }\n.ink-version-strip > button[data-selected] { border-color: var(--dsw-alias-state-business-primary); }\n.ink-version-strip .ink-media-preview { height: 72px; }\n.ink-version-strip span { position: absolute; right: 3px; bottom: 3px; padding: 0 3px; border-radius: 3px; background: var(--dsw-alias-bg-base); font-size: 10px; }\n.ink-media-library { margin: 0 12px 14px; padding-top: 12px; border-top: 1px solid var(--os-border); }\n.ink-media-library > header { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }\n.ink-media-library > header > div { display: flex; align-items: center; gap: 7px; }\n.ink-media-library > header span { color: var(--os-muted); }\n.ink-media-library input { width: 180px; box-sizing: border-box; border: 1px solid var(--os-border); border-radius: 6px; padding: 5px 8px; color: inherit; background: var(--dsw-alias-bg-base); font: inherit; }\n.ink-media-library > .ink-projection-note { margin-bottom: 10px; }\n.ink-media-library-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; }\n.ink-media-library-grid > article { display: flex; min-width: 0; flex-direction: column; gap: 5px; padding: 7px; border: 1px solid var(--os-border); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); }\n.ink-media-library-grid .ink-media-preview { height: 116px; }\n.ink-media-library-grid > article > span { overflow: hidden; color: var(--os-muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }\n.ink-media-library-grid footer { display: flex; gap: 4px; margin-top: auto; }\n.ink-media-library-grid footer button { min-width: 0; flex: 1; padding-inline: 4px; }\n.ink-media-library-grid footer button[aria-pressed=\"true\"] { color: var(--dsw-alias-state-business-primary); border-color: var(--dsw-alias-state-business-primary); }\n.ink-task-board { display: grid; gap: 10px; padding: 12px; }\n.ink-task-board > article { padding: 11px; }\n.ink-task-board > article[data-status=\"dispatched_unknown\"] { border-color: var(--dsw-alias-state-warn-label); }\n.ink-task-board > article[data-status=\"dispatched_unknown\"] .ink-error { color: var(--dsw-alias-state-warn-label); background: var(--dsw-specific-tip); }\n.ink-task-board article > header strong { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; }\n.ink-task-board article > header span { padding: 1px 5px; border-radius: 5px; color: var(--os-muted); background: var(--dsw-alias-button-ghost-active-fill); }\n.ink-task-progress { height: 3px; overflow: hidden; margin-top: 8px; border-radius: 3px; background: var(--os-border); }\n.ink-task-progress i { display: block; height: 100%; background: var(--dsw-alias-state-business-primary); transition: width .2s ease; }\n.ink-task-board details { margin-top: 8px; color: var(--os-muted); }\n.ink-task-board details summary { cursor: pointer; }\n.ink-task-board details p { max-height: 120px; overflow: auto; margin: 6px 0; padding: 8px; border-radius: 6px; background: var(--dsw-alias-bg-base); white-space: pre-wrap; }\n.ink-task-board footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; margin-top: 8px; }\n.ink-projection-note { padding: 7px 10px; border: 1px solid var(--os-border); border-radius: 7px; color: var(--os-muted); background: var(--dsw-alias-bg-layer-1); }\n/* Shared rhythm for every production tab: 12px gutters, 10–12px radii, mono for IDs,\n   one primary action per surface, status as quiet dots rather than red walls. */\n.ink-production { --os-mono: 10.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; --os-accent: var(--dsw-alias-state-business-primary); --os-accent-soft: color-mix(in srgb, var(--dsw-alias-state-business-primary) 9%, transparent); }\n.ink-production-tabs button:hover:not(:disabled) { color: var(--dsw-alias-label-primary); background: transparent; }\n\n/* Status row: one pill per concern; the detail opens underneath on demand. */\n.ink-production-status { margin: 10px 12px 0; }\n.ink-status-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }\n.ink-pipeline-strip { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }\n.ink-production .ink-pipeline-pill { min-height: 24px; padding: 1px 8px; border-radius: 999px; color: var(--os-muted); background: var(--dsw-alias-bg-layer-1); font-size: 11px; white-space: nowrap; }\n.ink-production .ink-pipeline-pill[data-done] { border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 35%, var(--os-border)); color: var(--dsw-alias-state-success-primary); background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 8%, transparent); }\n.ink-production .ink-status-pill { display: inline-flex; min-height: 26px; align-items: center; gap: 6px; padding: 0 10px 0 9px; border-radius: 999px; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-layer-1); white-space: nowrap; }\n.ink-production .ink-status-pill[aria-expanded=\"true\"] { border-color: var(--dsw-alias-border-l2); color: var(--dsw-alias-label-primary); }\n.ink-status-pill > i { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--os-muted); }\n.ink-status-pill[data-tone=\"ready\"] > i { background: var(--dsw-alias-state-success-primary); }\n.ink-status-pill[data-tone=\"partial\"] > i,\n.ink-status-pill[data-tone=\"warning\"] > i { background: var(--dsw-alias-state-warn-label); }\n.ink-status-pill[data-tone=\"error\"] > i { background: var(--dsw-alias-state-error-primary); }\n.ink-status-pill[data-tone=\"idle\"] > i { background: transparent; box-shadow: inset 0 0 0 1.5px var(--os-muted); }\n.ink-status-pill em { overflow: hidden; min-width: 0; color: var(--os-muted); font-style: normal; text-overflow: ellipsis; }\n.ink-production .ink-status-pill { max-width: 100%; overflow: hidden; }\n.ink-status-pill > b { width: 4px; height: 4px; margin-left: 1px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; opacity: .5; transform: translateY(-1px) rotate(45deg); transition: transform .15s ease; }\n.ink-status-pill[aria-expanded=\"true\"] > b { transform: translateY(1px) rotate(-135deg); }\n.ink-status-panel { margin-top: 8px; padding: 8px 12px 10px; border: 1px solid var(--os-border); border-radius: 10px; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-layer-1); }\n.ink-provider-list { display: grid; margin: 0; padding: 0; list-style: none; }\n.ink-provider-list li { display: grid; grid-template-columns: 6px 30px minmax(84px, max-content) minmax(0, 1fr); align-items: baseline; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--os-border); }\n.ink-provider-list li:last-child { border-bottom: 0; }\n.ink-provider-list i { width: 6px; height: 6px; align-self: start; margin-top: 6px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--os-muted); }\n.ink-provider-list li[data-ready] i { background: var(--dsw-alias-state-success-primary); box-shadow: none; }\n.ink-provider-list span { color: var(--os-muted); font-size: 11px; }\n.ink-provider-list strong { color: var(--dsw-alias-label-primary); font-weight: 500; white-space: nowrap; }\n.ink-provider-list small { display: flex; min-width: 0; flex-wrap: wrap; align-items: baseline; gap: 4px; color: var(--os-muted); font-size: 11px; }\n.ink-provider-list li[data-ready] small { color: var(--dsw-alias-state-success-primary); }\n.ink-provider-list li[data-partial] i { background: var(--dsw-alias-state-warn-label); box-shadow: none; }\n.ink-provider-list li[data-partial] small { color: var(--dsw-alias-state-warn-label); }\n.ink-provider-list li[data-error] i { background: var(--dsw-alias-state-error-primary); box-shadow: none; }\n.ink-provider-list li[data-error] small { color: var(--dsw-alias-state-error-primary); }\n.ink-provider-optional-env { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 2px; font-size: 10.5px; color: var(--os-muted); }\n.ink-provider-env-item { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 4px; }\n.ink-provider-env-item em { font-style: normal; }\n.ink-provider-env-item[data-configured] em { color: var(--dsw-alias-state-success-primary); }\n.ink-audio-preview { width: 100%; height: 36px; align-self: center; }\n.ink-shot-card > .ink-media-preview,\n.ink-asset-media > .ink-media-preview { background: var(--dsw-alias-button-ghost-active-fill); }\n.ink-status-panel code { max-width: 100%; overflow: hidden; padding: 0 5px; border-radius: 4px; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-button-ghost-active-fill); font: var(--os-mono); text-overflow: ellipsis; white-space: nowrap; }\n.ink-status-panel > p { margin: 8px 0 0; color: var(--os-muted); line-height: 1.6; }\n.ink-status-panel > footer { display: flex; min-width: 0; align-items: center; gap: 8px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--os-border); color: var(--os-muted); font-size: 11px; }\n.ink-status-panel > footer > span { flex: none; }\n.ink-status-panel > footer code { min-width: 0; flex: 1; }\n.ink-status-panel > footer button { flex: none; padding: 1px 8px; }\n.ink-production-diagnostics ul { display: grid; margin: 0; padding: 0; list-style: none; }\n.ink-production-diagnostics li { display: grid; grid-template-columns: minmax(92px, max-content) minmax(0, 1fr); align-items: baseline; gap: 10px; padding: 5px 0; border-bottom: 1px solid var(--os-border); }\n.ink-production-diagnostics li:last-child { border-bottom: 0; }\n.ink-production .ink-production-diagnostics li button { border: 0; padding: 0; color: var(--os-accent); background: transparent; font: var(--os-mono); text-align: left; white-space: nowrap; }\n.ink-production-diagnostics li button span { color: var(--os-muted); }\n.ink-production-diagnostics li[data-severity=\"error\"] > span { color: var(--dsw-alias-state-error-primary); }\n.ink-production-diagnostics p { margin: 6px 0 0; color: var(--os-muted); }\n\n/* Shot board */\n.ink-shot-board { padding: 12px; }\n.ink-production-actions { justify-content: flex-end; gap: 6px; margin-bottom: 10px; }\n.ink-production .ink-production-actions button:last-child { border-color: color-mix(in srgb, var(--os-accent) 40%, var(--os-border)); color: var(--os-accent); background: var(--os-accent-soft); }\n.ink-shot-card { padding: 8px 8px 10px; border-radius: 12px; cursor: pointer; transition: border-color .15s ease, background-color .15s ease, box-shadow .15s ease; }\n.ink-shot-card:hover { border-color: var(--dsw-alias-border-l2); box-shadow: 0 2px 10px rgb(0 0 0 / 5%); }\n.ink-shot-card > .ink-media-preview,\n.ink-shot-placeholder { height: 156px; border-radius: 8px; }\n.ink-shot-placeholder { display: grid; box-sizing: border-box; place-content: center; gap: 2px; border: 1px dashed var(--os-border); color: var(--os-muted); background: repeating-linear-gradient(135deg, transparent 0 9px, color-mix(in srgb, var(--os-border) 35%, transparent) 9px 10px); text-align: center; }\n.ink-shot-placeholder strong { color: var(--dsw-alias-label-secondary); font: 600 20px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .04em; }\n.ink-shot-placeholder span { font-size: 11px; }\n.ink-shot-card > header,\n.ink-task-board article > header { display: flex; min-height: 0; align-items: center; gap: 8px; padding: 0; border: 0; }\n.ink-shot-card > header { margin: 9px 2px 0; }\n.ink-production .ink-shot-card > header > button { overflow: hidden; min-width: 0; flex: 1; border: 0; padding: 0; color: var(--os-muted); background: transparent; font: var(--os-mono); text-align: left; text-overflow: ellipsis; white-space: nowrap; }\n.ink-production .ink-shot-card > header > button:hover { color: var(--os-accent); background: transparent; }\n.ink-shot-card > header > span { padding: 0 6px; border-radius: 999px; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-button-ghost-active-fill); font: var(--os-mono); }\n.ink-shot-card h3,\n.ink-asset-card h3 { margin: 4px 2px 2px; color: var(--dsw-alias-label-primary); font-size: 13.5px; font-weight: 600; line-height: 1.4; }\n.ink-shot-card > p,\n.ink-task-board article > p { margin: 0 2px; color: var(--os-muted); }\n.ink-shot-card dl { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 4px 6px; margin: 8px 2px; }\n.ink-shot-card dt { width: 16px; height: 16px; margin-top: 1px; border-radius: 4px; color: var(--os-accent); background: var(--os-accent-soft); font-size: 10px; line-height: 16px; text-align: center; }\n.ink-shot-card dd { min-width: 0; margin: 0; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }\n.ink-shot-status,\n.ink-reference-links { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 2px 0; }\n.ink-shot-status span { display: inline-flex; align-items: center; gap: 3px; padding: 0 7px; border-radius: 999px; color: var(--os-muted); background: var(--dsw-alias-button-ghost-active-fill); font-size: 11px; line-height: 20px; }\n.ink-shot-status span[data-ready=\"true\"] { color: var(--dsw-alias-state-success-primary); background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 10%, transparent); }\n.ink-shot-status span > i { font-size: 10px; font-style: normal; }\n.ink-shot-status > span:last-child:not([data-ready]) { margin-left: auto; padding: 0; background: transparent; font-variant-numeric: tabular-nums; }\n.ink-production .ink-reference-links button { max-width: 100%; overflow: hidden; padding: 0 6px; border-color: var(--os-border); border-radius: 5px; color: var(--dsw-alias-label-secondary); background: transparent; font: var(--os-mono); line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }\n.ink-production .ink-reference-links button:hover:not(:disabled) { border-color: var(--os-accent); color: var(--os-accent); background: var(--os-accent-soft); }\n.ink-card-actions { display: flex; gap: 6px; margin: 10px 2px 0; padding-top: 10px; border-top: 1px solid var(--os-border); }\n.ink-card-actions button { min-width: 0; flex: 1; padding-block: 5px; }\n.ink-production .ink-card-actions button:last-child { border-color: color-mix(in srgb, var(--os-accent) 40%, var(--os-border)); color: var(--os-accent); background: var(--os-accent-soft); }\n\n/* Asset board */\n.ink-asset-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; padding: 12px; }\n.ink-asset-card { display: flex; flex-direction: column; padding: 8px 8px 10px; border-radius: 12px; }\n.ink-asset-media { position: relative; }\n.ink-asset-media > .ink-media-preview,\n.ink-asset-placeholder { height: 136px; border-radius: 8px; }\n.ink-asset-placeholder { display: grid; place-items: center; color: color-mix(in srgb, var(--os-accent) 55%, var(--os-muted)); background: linear-gradient(160deg, var(--os-accent-soft), var(--dsw-alias-button-ghost-active-fill)); font-size: 34px; font-weight: 300; }\n.ink-asset-media[data-kind=\"scene\"] .ink-asset-placeholder { color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 60%, var(--os-muted)); background: linear-gradient(160deg, color-mix(in srgb, var(--dsw-alias-state-success-primary) 9%, transparent), var(--dsw-alias-button-ghost-active-fill)); }\n.ink-asset-media[data-kind=\"prop\"] .ink-asset-placeholder { color: color-mix(in srgb, var(--dsw-alias-state-warn-label) 65%, var(--os-muted)); background: linear-gradient(160deg, color-mix(in srgb, var(--dsw-alias-state-warn-label) 9%, transparent), var(--dsw-alias-button-ghost-active-fill)); }\n.ink-asset-media > small { position: absolute; top: 8px; left: 8px; padding: 0 8px; border: 1px solid var(--os-border); border-radius: 999px; color: var(--dsw-alias-label-secondary); background: color-mix(in srgb, var(--dsw-alias-bg-base) 86%, transparent); backdrop-filter: blur(6px); font-size: 10.5px; line-height: 18px; }\n.ink-asset-head { display: flex; min-width: 0; flex-direction: column; margin-top: 9px; }\n.ink-asset-head h3 { margin-top: 0; }\n.ink-production .ink-asset-head > button { overflow: hidden; max-width: 100%; align-self: flex-start; margin-left: 2px; border: 0; padding: 0; color: var(--os-muted); background: transparent; font: var(--os-mono); text-overflow: ellipsis; white-space: nowrap; }\n.ink-production .ink-asset-head > button:hover { color: var(--os-accent); background: transparent; }\n.ink-asset-description { display: -webkit-box; overflow: hidden; margin: 6px 2px 0; color: var(--os-muted); font-size: 11.5px; line-height: 1.55; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; }\n.ink-asset-card > .ink-card-actions { margin-top: auto; }\n.ink-asset-card > .ink-asset-description + .ink-card-actions { margin-top: 10px; }\n\n/* Task board */\n.ink-board-hint { margin: 0; color: var(--os-muted); font-size: 11.5px; line-height: 1.6; }\n.ink-production-empty { margin: 4px 0; padding: 36px 20px; border: 1px dashed var(--os-border); border-radius: 12px; color: var(--os-muted); text-align: center; }\n.ink-production-empty strong { display: block; margin-bottom: 4px; color: var(--dsw-alias-label-primary); font-size: 13px; font-weight: 600; }\n.ink-production-empty p { max-width: 36em; margin: 0 auto; line-height: 1.6; }\n.ink-production-empty button { margin-top: 12px; }\n.ink-shot-board > .ink-production-empty,\n.ink-assets > .ink-production-empty,\n.ink-canvas-shell > .ink-production-empty { margin: 12px; }\n\n/* Final-cut sequence */\n.ink-sequence { padding: 12px; }\n.ink-sequence-cut { display: grid; gap: 8px; margin-bottom: 12px; padding: 10px; border: 1px solid var(--os-border); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); }\n.ink-sequence-cut-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }\n.ink-sequence-cut-head > div { display: flex; align-items: baseline; gap: 8px; min-width: 0; }\n.ink-sequence-cut-head strong { color: var(--dsw-alias-label-primary); font-size: 12px; }\n.ink-sequence-cut-head span { overflow: hidden; color: var(--os-muted); font: var(--os-mono); text-overflow: ellipsis; white-space: nowrap; }\n.ink-sequence-cut-player { display: block; width: 100%; max-height: 280px; border-radius: 6px; background: #000; object-fit: contain; }\n.ink-sequence-summary { flex-wrap: wrap; margin-bottom: 10px; }\n.ink-sequence-summary strong { color: var(--dsw-alias-label-primary); font-size: 13px; }\n.ink-sequence-summary span { margin-left: auto; color: var(--os-muted); }\n.ink-production .ink-sequence-summary button { border-color: transparent; color: #fff; background: var(--os-accent); }\n.ink-production .ink-sequence-summary button:hover:not(:disabled) { background: color-mix(in srgb, var(--os-accent) 88%, #000); }\n.ink-sequence-issues { margin: 0 0 10px; padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warn-label) 35%, var(--os-border)); border-radius: 10px; color: var(--dsw-alias-label-secondary); background: var(--dsw-specific-tip); list-style: none; }\n.ink-sequence-issues li { position: relative; padding-left: 14px; line-height: 1.7; }\n.ink-sequence-issues li::before { position: absolute; top: .72em; left: 2px; width: 5px; height: 5px; border-radius: 50%; background: var(--dsw-alias-state-warn-label); content: \"\"; }\n.ink-sequence ol { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }\n.ink-sequence > ol > li { display: grid; min-height: 60px; grid-template-columns: 22px 64px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 6px 8px; border: 1px solid var(--os-border); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); }\n.ink-sequence > ol > li > span { color: var(--os-muted); font: var(--os-mono); text-align: right; }\n.ink-sequence > ol > li .ink-media-preview,\n.ink-sequence-missing { width: 64px; height: 48px; border-radius: 6px; }\n.ink-sequence > ol > li .ink-media-preview { object-fit: cover; }\n.ink-sequence-missing { display: grid; box-sizing: border-box; place-items: center; border: 1px dashed color-mix(in srgb, var(--dsw-alias-state-warn-label) 50%, var(--os-border)); color: var(--dsw-alias-state-warn-label); font-size: 10.5px; }\n.ink-sequence-main { display: grid; min-width: 0; gap: 4px; }\n.ink-sequence-main strong { overflow: hidden; color: var(--dsw-alias-label-primary); font: 500 11.5px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; text-overflow: ellipsis; white-space: nowrap; }\n.ink-sequence-main select { width: 100%; min-width: 0; padding-block: 3px; }\n.ink-sequence-move { display: grid; gap: 3px; }\n.ink-production .ink-sequence-move button { width: 26px; height: 22px; padding: 0; line-height: 1; }\n/* Project media library: same card language as the asset board. */\n.ink-media-library { margin: 4px 12px 16px; padding-top: 14px; }\n.ink-media-library > header strong { color: var(--dsw-alias-label-primary); font-size: 13px; }\n.ink-media-library > .ink-projection-note { padding: 0; border: 0; background: transparent; font-size: 11.5px; line-height: 1.6; }\n.ink-media-library-grid > article { gap: 4px; padding: 8px; border-radius: 12px; }\n.ink-media-library-grid .ink-media-preview { border-radius: 8px; background: var(--dsw-alias-button-ghost-active-fill); }\n.ink-media-library-grid > article > strong { margin-top: 4px; overflow: hidden; color: var(--dsw-alias-label-primary); font: 500 11.5px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; text-overflow: ellipsis; white-space: nowrap; }\n.ink-media-library-grid > article > span { font: var(--os-mono); font-size: 10px; }\n.ink-media-library-grid footer { margin-top: 6px; }\n.ink-production:has(> .ink-canvas-shell) { display: flex; flex-direction: column; }\n.ink-production:has(> .ink-canvas-shell) > :not(.ink-canvas-shell) { flex: none; }\n.ink-canvas-shell { position: relative; display: flex; min-height: 420px; flex: 1 0 420px; flex-direction: column; overflow: hidden; }\n.ink-canvas-toolbar { display: flex; flex: none; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--os-border); }\n.ink-canvas-filter { display: inline-flex; flex: none; align-items: center; overflow: hidden; border: 1px solid var(--os-border); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); }\n.ink-production .ink-canvas-filter button { height: 26px; border: 0; border-radius: 0; padding: 0 9px; color: var(--os-muted); background: transparent; font-size: 11px; white-space: nowrap; }\n.ink-production .ink-canvas-filter button + button { border-left: 1px solid var(--os-border); }\n.ink-production .ink-canvas-filter button[aria-pressed=\"true\"] { color: var(--dsw-alias-state-business-primary); background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 10%, var(--dsw-alias-bg-base)); font-weight: 500; }\n.ink-canvas-help { overflow: hidden; min-width: 0; flex: 1; color: var(--os-muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }\n.ink-canvas-controls { display: flex; flex: none; align-items: center; overflow: hidden; border: 1px solid var(--os-border); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); }\n.ink-production .ink-canvas-controls button { min-width: 28px; height: 26px; border: 0; border-radius: 0; padding: 0 8px; background: transparent; }\n.ink-production .ink-canvas-controls .oh-canvas-zoom-readout { min-width: 48px; color: var(--dsw-alias-label-secondary); font: var(--os-mono); font-variant-numeric: tabular-nums; }\n.ink-production .ink-canvas-controls button + button,\n.ink-production .ink-canvas-controls span + button { border-left: 1px solid var(--os-border); }\n.ink-canvas-controls span { min-width: 44px; border-left: 1px solid var(--os-border); color: var(--dsw-alias-label-secondary); font: var(--os-mono); line-height: 26px; text-align: center; font-variant-numeric: tabular-nums; }\n.ink-status-chip { display: inline-flex; align-items: center; gap: 5px; padding: 1px 7px; border-radius: 999px; font-size: 10.5px; color: var(--os-muted); background: var(--dsw-alias-button-ghost-active-fill); white-space: nowrap; }\n.ink-status-chip > i { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--os-muted); }\n.ink-status-chip[data-status=\"ready\"] { color: var(--dsw-alias-state-success-primary); background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 10%, transparent); }\n.ink-status-chip[data-status=\"ready\"] > i { background: var(--dsw-alias-state-success-primary); }\n.ink-status-chip[data-status=\"working\"] { color: var(--dsw-alias-state-business-primary); background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 10%, transparent); }\n.ink-status-chip[data-status=\"working\"] > i { background: var(--dsw-alias-state-business-primary); }\n.ink-status-chip[data-status=\"warning\"] { color: var(--dsw-alias-state-warn-label); background: color-mix(in srgb, var(--dsw-alias-state-warn-label) 12%, transparent); }\n.ink-status-chip[data-status=\"warning\"] > i { background: var(--dsw-alias-state-warn-label); }\n.ink-status-chip[data-status=\"error\"] { color: var(--dsw-alias-state-error-primary); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent); }\n.ink-status-chip[data-status=\"error\"] > i { background: var(--dsw-alias-state-error-primary); }\n.ink-status-chip[data-status=\"idle\"] > i { background: transparent; box-shadow: inset 0 0 0 1.5px var(--os-muted); }\n.ink-canvas-viewport { position: relative; width: 100%; min-height: 0; flex: 1; overflow: hidden; cursor: grab; touch-action: none; overscroll-behavior: contain; background-color: var(--dsw-alias-bg-base); background-image: radial-gradient(var(--os-border) 1px, transparent 1px); background-size: 20px 20px; }\n.ink-canvas-viewport[data-panning] { cursor: grabbing; }\n.ink-canvas-viewport:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: -2px; }\n.ink-canvas { position: absolute; top: 0; left: 0; width: 0; height: 0; overflow: visible; transform-origin: 0 0; }\n.ink-canvas svg { position: absolute; top: 0; left: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }\n.ink-canvas path { fill: none; opacity: .6; stroke: var(--dsw-alias-border-l2); stroke-width: 1.5; }\n.ink-canvas path[data-active] { opacity: .9; stroke-width: 2.5; stroke: var(--dsw-alias-state-business-primary); }\n.ink-canvas article { position: absolute; display: flex; width: 180px; min-height: 76px; box-sizing: border-box; flex-direction: column; gap: 4px; padding: 10px; border: 1px solid var(--os-border); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); box-shadow: 0 4px 14px rgb(0 0 0 / 8%); cursor: grab; user-select: none; touch-action: none; }\n.ink-canvas article:active,\n.ink-canvas article[data-dragging] { z-index: 2; cursor: grabbing; }\n.ink-canvas article[data-selected] { z-index: 1; }\n.ink-canvas article[data-node-type=\"shot\"] { border-color: var(--dsw-alias-state-business-primary); }\n.ink-canvas article[data-selected] { box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-business-primary) 28%, transparent), 0 4px 14px rgb(0 0 0 / 8%); }\n.ink-canvas article small { color: var(--os-muted); text-transform: uppercase; }\n.ink-canvas article strong,\n.ink-canvas article span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.ink-canvas article span { color: var(--os-muted); font-size: 10px; }\n\n[data-conversation-scroll][data-ink-layout=\"medium\"]:has(> [data-slot=\"conversation.session\"] > .ink-split-surface[data-open=\"true\"]) {\n  grid-template-columns: clamp(104px, 18%, 184px) minmax(200px, 1fr) clamp(300px, 45%, 408px);\n}\n[data-conversation-scroll][data-ink-workbench=\"story\"][data-ink-sidebar=\"collapsed\"]:not([data-ink-layout=\"compact\"]):has(> [data-slot=\"conversation.session\"] > .ink-split-surface[data-open=\"true\"]) {\n  grid-template-columns: 0 minmax(240px, 1fr) clamp(408px, 40%, 520px);\n}\n[data-conversation-scroll][data-ink-workbench=\"story\"][data-ink-layout=\"medium\"][data-ink-sidebar=\"collapsed\"]:has(> [data-slot=\"conversation.session\"] > .ink-split-surface[data-open=\"true\"]) {\n  grid-template-columns: 0 minmax(200px, 1fr) clamp(300px, 45%, 408px);\n}\n[data-conversation-scroll][data-ink-workbench=\"story\"][data-ink-sidebar=\"collapsed\"]:not([data-ink-layout=\"compact\"]) .ink-tree {\n  display: none;\n}\n\n[data-conversation-scroll][data-ink-layout=\"compact\"]:has(> [data-slot=\"conversation.session\"] > .ink-split-surface[data-open=\"true\"]) {\n  grid-template-columns: clamp(80px, 16%, 104px) minmax(0, 1fr) clamp(228px, 48%, 300px);\n}\n[data-conversation-scroll][data-ink-workbench=\"story\"][data-ink-layout=\"compact\"]:has(> [data-slot=\"conversation.session\"] > .ink-split-surface[data-open=\"true\"]) {\n  display: grid;\n  grid-template-columns: minmax(0, 1fr);\n  overflow: hidden;\n}\n[data-conversation-scroll][data-ink-workbench=\"story\"][data-ink-layout=\"compact\"][data-oh-studio-pane=\"chat\"]:has(> [data-slot=\"conversation.session\"] > .ink-split-surface[data-open=\"true\"]) {\n  overflow-y: auto;\n}\n[data-conversation-scroll][data-ink-workbench=\"story\"][data-ink-layout=\"compact\"]:has(> [data-slot=\"conversation.session\"] > .ink-split-surface[data-open=\"true\"]) > [data-slot=\"conversation.session\"] > :not(.ink-split-surface),\n[data-conversation-scroll][data-ink-workbench=\"story\"][data-ink-layout=\"compact\"]:has(> [data-slot=\"conversation.session\"] > .ink-split-surface[data-open=\"true\"]) > [data-composer-seat],\n[data-conversation-scroll][data-ink-workbench=\"story\"][data-ink-layout=\"compact\"]:has(> [data-slot=\"conversation.session\"] > .ink-split-surface[data-open=\"true\"]) .ink-editor {\n  grid-column: 1;\n  grid-row: 1;\n}\n[data-conversation-scroll][data-ink-workbench=\"story\"][data-ink-layout=\"compact\"][data-oh-studio-pane=\"studio\"] > [data-slot=\"conversation.session\"] > :not(.ink-split-surface),\n[data-conversation-scroll][data-ink-workbench=\"story\"][data-ink-layout=\"compact\"][data-oh-studio-pane=\"studio\"] > [data-composer-seat],\n[data-conversation-scroll][data-ink-workbench=\"story\"][data-ink-layout=\"compact\"][data-oh-studio-pane=\"chat\"] .ink-editor,\n[data-conversation-scroll][data-ink-workbench=\"story\"][data-ink-layout=\"compact\"][data-oh-studio-pane=\"chat\"] .ink-tree {\n  display: none;\n}\n[data-conversation-scroll][data-ink-workbench=\"story\"][data-ink-layout=\"compact\"] .oh-game-mobile-switcher {\n  display: flex;\n  grid-column: 1;\n  grid-row: 1;\n  align-self: start;\n  justify-self: end;\n  position: sticky;\n  top: 6px;\n  margin: 6px 8px 0 0;\n  z-index: 20;\n  border-color: var(--dsw-alias-border-l1);\n  box-shadow: 0 4px 14px rgb(0 0 0 / 12%);\n}\n[data-conversation-scroll][data-ink-workbench=\"story\"][data-ink-layout=\"compact\"] .oh-game-mobile-switcher button { min-width: 48px; min-height: 28px; }\n[data-conversation-scroll][data-ink-workbench=\"story\"][data-ink-layout=\"compact\"] .ink-compact-bar { display: flex; flex-wrap: wrap; }\n[data-conversation-scroll][data-ink-workbench=\"story\"][data-ink-layout=\"compact\"] .ink-tree > .ink-workbench-nav { display: none; }\n[data-conversation-scroll][data-ink-workbench=\"story\"][data-ink-layout=\"compact\"] .ink-tree {\n  display: none;\n  position: absolute;\n  z-index: 16;\n  top: var(--ink-compact-bar-height, 42px);\n  left: 0;\n  width: min(240px, 78%);\n  height: calc(100% - var(--ink-compact-bar-height, 42px));\n  box-shadow: 6px 0 22px rgb(0 0 0 / 12%);\n}\n[data-conversation-scroll][data-ink-workbench=\"story\"][data-ink-layout=\"compact\"][data-ink-files=\"open\"][data-oh-studio-pane=\"studio\"] .ink-tree {\n  display: block;\n}\n[data-conversation-scroll][data-ink-workbench=\"story\"][data-ink-layout=\"compact\"] .ink-editor > header {\n  display: flex;\n  flex-wrap: wrap;\n  min-height: 40px;\n  padding: 4px 8px;\n  gap: 6px;\n}\n\n[data-ink-layout=\"medium\"] .ink-file-folder > summary { padding-left: min(calc(7px + var(--ink-indent, 0px)), 35px); }\n[data-ink-layout=\"medium\"] .ink-project-nav button { padding-left: min(calc(14px + var(--ink-indent, 0px)), 42px); }\n[data-ink-layout=\"medium\"] .ink-editor textarea { padding-right: 28px; padding-left: 28px; }\n\n[data-ink-layout=\"compact\"] .ink-tree { padding-inline: 4px; }\n[data-ink-layout=\"compact\"] .ink-brand { gap: 4px; padding-inline: 2px; font-size: 11px; }\n[data-ink-layout=\"compact\"] .ink-brand-cluster { gap: 4px; }\n[data-ink-layout=\"compact\"] .ink-brand-cluster strong > span { display: none; }\n[data-ink-layout=\"compact\"] .ink-kind { padding-inline: 4px; font-size: 11px; }\n[data-ink-layout=\"compact\"] .ink-brand button { width: 24px; height: 24px; }\n[data-ink-layout=\"compact\"] .ink-mode-tabs { margin-inline: 0; }\n[data-ink-layout=\"compact\"] .ink-mode-tabs button { padding-inline: 3px; font-size: 11px; }\n[data-ink-layout=\"compact\"] .ink-workbench-nav,\n[data-ink-layout=\"medium\"] .ink-workbench-nav { margin-inline: 0; }\n[data-ink-layout=\"compact\"] .ink-workbench-nav .ink-mode-tabs,\n[data-ink-layout=\"medium\"] .ink-workbench-nav .ink-mode-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }\n[data-ink-layout=\"compact\"] .ink-file-folder > summary { padding-left: min(calc(5px + var(--ink-indent, 0px)), 19px); }\n[data-ink-layout=\"compact\"] .ink-project-nav button { padding-right: 4px; padding-left: min(calc(7px + var(--ink-indent, 0px)), 21px); }\n[data-ink-layout=\"compact\"] .ink-editor > header {\n  display: grid;\n  min-height: 68px;\n  grid-template-columns: minmax(0, 1fr);\n  grid-template-rows: 24px 36px;\n  align-content: center;\n  gap: 0;\n  padding: 4px 3px;\n}\n[data-ink-layout=\"compact\"] .ink-editor-path > span { display: none; }\n[data-ink-layout=\"compact\"] .ink-editor-path > strong { display: block; font-size: 11px; line-height: 24px; }\n[data-ink-layout=\"compact\"] .ink-editor-actions { width: 100%; min-width: 0; justify-content: flex-end; gap: 4px; }\n[data-ink-layout=\"compact\"] .ink-editor-tabs { min-width: 0; flex: 1; }\n[data-ink-layout=\"compact\"] .ink-editor-tabs button { min-width: 0; padding-inline: 2px; white-space: nowrap; }\n[data-ink-layout=\"compact\"] .ink-save { flex: none; padding-inline: 4px; white-space: nowrap; font-size: 11px; }\n[data-ink-layout=\"compact\"] .ink-word-count,\n[data-ink-layout=\"compact\"] .ink-sidebar-toggle,\n[data-ink-layout=\"compact\"] .ink-chapter-steps { display: none; }\n[data-ink-layout=\"compact\"] .ink-editor textarea { padding: 16px 12px 40px; }\n[data-ink-layout=\"compact\"] .ink-markdown { padding: 18px 12px 48px; }\n[data-ink-layout=\"compact\"] .ink-jsonl-summary { padding-inline: 10px; }\n[data-ink-layout=\"compact\"] .ink-jsonl-records { padding: 8px 7px 28px; }\n[data-ink-layout=\"compact\"] .ink-jsonl summary { gap: 6px; padding-inline: 7px; }\n[data-ink-layout=\"compact\"] .ink-jsonl summary > span { display: none; }\n[data-ink-layout=\"compact\"] .ink-jsonl summary > strong { min-width: 32px; }\n[data-ink-layout=\"compact\"] .ink-jsonl summary > code,\n[data-ink-layout=\"compact\"] .ink-jsonl summary > em { display: none; }\n\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"medium\"]:has(> [data-slot=\"conversation.session\"] > .ink-split-surface[data-open=\"true\"]) {\n  grid-template-columns: minmax(0, 1fr) clamp(360px, 42%, 440px);\n}\n[data-ink-workbench=\"game\"][data-ink-layout=\"medium\"] .oh-game-toolbar { grid-template-columns: auto minmax(140px, 1fr) auto; }\n\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"]:has(> [data-slot=\"conversation.session\"] > .ink-split-surface[data-open=\"true\"]) {\n  display: grid;\n  grid-template-columns: minmax(0, 1fr);\n  overflow: hidden;\n}\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"]:has(> [data-slot=\"conversation.session\"] > .ink-split-surface[data-open=\"true\"])\n  > [data-slot=\"conversation.session\"] > :not(.ink-split-surface),\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"]:has(> [data-slot=\"conversation.session\"] > .ink-split-surface[data-open=\"true\"])\n  > [data-composer-seat],\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"]:has(> [data-slot=\"conversation.session\"] > .ink-split-surface[data-open=\"true\"]) .oh-game-studio {\n  grid-column: 1;\n}\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"][data-oh-studio-pane=\"studio\"]\n  > [data-slot=\"conversation.session\"] > :not(.ink-split-surface),\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"][data-oh-studio-pane=\"studio\"]\n  > [data-composer-seat],\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"][data-oh-studio-pane=\"chat\"] .oh-game-studio { display: none; }\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-mobile-switcher {\n  display: flex;\n  position: absolute;\n  top: 8px;\n  right: 8px;\n  z-index: 20;\n  border-color: var(--dsw-alias-border-l1);\n  box-shadow: 0 4px 14px rgb(0 0 0 / 12%);\n}\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-mobile-switcher button { min-width: 52px; min-height: 32px; }\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-toolbar {\n  min-height: 101px;\n  grid-template-columns: auto minmax(0, 1fr) 112px;\n  grid-template-rows: 44px 44px;\n  align-content: center;\n  gap: 5px;\n  padding: 4px 8px;\n}\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-toolbar > .oh-workbench-cluster { grid-column: 1; grid-row: 1; width: fit-content; }\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-project > span { display: none; }\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-project { grid-column: 1 / -1; grid-row: 2; }\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-project select { max-width: none; width: 100%; min-height: 44px; }\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-tabs { grid-column: 2; grid-row: 1; width: fit-content; justify-self: end; }\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-mode-tabs button,\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-tabs button { min-height: 44px; }\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-preview-shell { grid-template-rows: 46px minmax(0, 1fr); }\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-preview-status button { min-height: 36px; }\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-reload b { display: none; }\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-preview-status { padding-left: 8px; }\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-preview-status > .oh-game-runtime-state { max-width: 40%; }\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-focus-hint { display: none; }\n.oh-game-runtime-state > em { display: block; overflow: hidden; min-width: 0; font-style: normal; text-overflow: ellipsis; white-space: nowrap; }\n\n/* DSH may keep its navigation drawer open at a 500 px browser viewport,\n   leaving the conversation center close to 212 px wide. The Studio publishes\n   its measured width because a container style query cannot style the\n   container itself. Row one stays clear for the 制作 / 对话 switch. */\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-studio[data-oh-game-narrow] .oh-game-toolbar {\n  min-height: 193px;\n  grid-template-columns: minmax(0, 1fr);\n  grid-template-rows: repeat(4, 44px);\n  align-content: center;\n  padding: 4px 8px;\n}\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-studio[data-oh-game-narrow] .oh-game-toolbar > .oh-workbench-cluster {\n  grid-column: 1;\n  grid-row: 2;\n  justify-self: start;\n}\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-studio[data-oh-game-narrow] .oh-game-tabs {\n  grid-column: 1;\n  grid-row: 3;\n  justify-self: start;\n}\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-studio[data-oh-game-narrow] .oh-game-project {\n  grid-column: 1;\n  grid-row: 4;\n}\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-studio[data-oh-game-narrow] .oh-game-project select {\n  width: 100%;\n  max-width: none;\n  min-height: 44px;\n}\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-studio[data-oh-game-narrow] .oh-game-preview-status {\n  gap: 4px;\n  padding-right: 6px;\n  padding-left: 6px;\n}\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-studio[data-oh-game-narrow] .oh-game-preview-status > .oh-game-runtime-state { max-width: 36%; }\n\n@media (prefers-reduced-motion: reduce) {\n  .oh-game-preview-shell[data-state=\"building\"] { animation: none; }\n}\n\n@media (prefers-contrast: more) {\n  .oh-game-preview-status button,\n  .oh-game-tabs,\n  .oh-game-mode-tabs,\n  .oh-game-mobile-switcher { border-width: 2px; }\n}\n[data-ink-layout=\"compact\"] .ink-production-summary { display: none; }\n[data-ink-layout=\"compact\"] .ink-production-bar { flex-wrap: wrap; padding-inline: 4px; }\n[data-ink-layout=\"compact\"] .ink-production-tabs { width: 100%; gap: 0; }\n[data-ink-layout=\"compact\"] .ink-production-tabs button { min-width: 0; flex: 1; padding-inline: 0; font-size: 11px; }\n[data-ink-layout=\"compact\"] .ink-production-meta { width: 100%; justify-content: flex-end; }\n[data-ink-layout=\"compact\"] .ink-shot-grid,\n[data-ink-layout=\"compact\"] .ink-asset-grid { grid-template-columns: minmax(0, 1fr); }\n[data-ink-layout=\"compact\"] .ink-media-library > header { align-items: stretch; flex-direction: column; }\n[data-ink-layout=\"compact\"] .ink-media-library > header > div:last-child { display: grid; grid-template-columns: minmax(0, 1fr) auto; }\n[data-ink-layout=\"compact\"] .ink-media-library input { width: 100%; }\n[data-ink-layout=\"compact\"] .ink-canvas-toolbar { flex-wrap: wrap; }\n[data-ink-layout=\"compact\"] .ink-canvas-help { flex-basis: 100%; white-space: normal; }\n[data-ink-layout=\"compact\"] .ink-canvas-controls { max-width: 100%; flex-wrap: wrap; }\n[data-ink-layout=\"compact\"] .ink-production .ink-canvas-controls button { flex: 1; }\n[data-ink-layout=\"compact\"] .ink-sequence { padding-inline: 6px; }\n[data-ink-layout=\"compact\"] .ink-sequence-summary span { display: none; }\n[data-ink-layout=\"compact\"] .ink-sequence > ol > li { grid-template-columns: 44px minmax(0, 1fr) auto; gap: 6px; padding: 6px; }\n[data-ink-layout=\"compact\"] .ink-sequence > ol > li > span { display: none; }\n[data-ink-layout=\"compact\"] .ink-sequence > ol > li .ink-media-preview,\n[data-ink-layout=\"compact\"] .ink-sequence-missing { width: 44px; height: 44px; }\n[data-ink-layout=\"compact\"] .ink-sequence-main { display: contents; }\n[data-ink-layout=\"compact\"] .ink-sequence-main select { grid-column: 1 / -1; grid-row: 2; }\n[data-ink-layout=\"compact\"] .ink-sequence-move { grid-row: 1; grid-column: 3; }\n[data-ink-layout=\"compact\"] .ink-provider-list li { grid-template-columns: 6px minmax(0, 1fr); }\n[data-ink-layout=\"compact\"] .ink-provider-list li > span { display: none; }\n[data-ink-layout=\"compact\"] .ink-provider-list li > small { grid-column: 2; }\n[data-ink-layout=\"compact\"] .ink-production-diagnostics li { grid-template-columns: minmax(0, 1fr); gap: 0; }\n[data-ink-layout=\"compact\"] .ink-status-panel > footer { flex-wrap: wrap; }\n\n/* Video mode intentionally stays a preview surface: one player, a read-only artifact view,\n   and the official DSH Conversation. It shares no nonlinear-editor or timeline runtime. */\n[data-conversation-scroll][data-ink-workbench=\"video\"]:has(> [data-slot=\"conversation.session\"] > .ink-split-surface[data-open=\"true\"]) {\n  --video-stage: #0b0d10;\n  --video-stage-raised: #15181d;\n  --video-accent: var(--dsw-alias-state-business-primary);\n  --video-warning: #f4bd55;\n  --video-danger: #f06b63;\n  grid-template-columns: minmax(0, 1fr) clamp(400px, 34%, 520px);\n  overflow: hidden;\n}\n[data-conversation-scroll][data-ink-workbench=\"video\"]:has(> [data-slot=\"conversation.session\"] > .ink-split-surface[data-open=\"true\"])\n  > [data-slot=\"conversation.session\"] > :not(.ink-split-surface),\n[data-conversation-scroll][data-ink-workbench=\"video\"]:has(> [data-slot=\"conversation.session\"] > .ink-split-surface[data-open=\"true\"])\n  > [data-composer-seat] { grid-column: 2; }\n\n.oh-video-studio {\n  box-sizing: border-box;\n  display: flex;\n  grid-column: 1;\n  grid-row: 1;\n  position: sticky;\n  z-index: 9;\n  top: 0;\n  min-width: 0;\n  min-height: 0;\n  height: 100%;\n  align-self: start;\n  overflow: hidden;\n  flex-direction: column;\n  border-right: 1px solid var(--os-border);\n  color: var(--dsw-alias-label-primary);\n  background: var(--dsw-alias-bg-base);\n}\n.oh-video-studio[hidden] { display: none; }\n.oh-video-toolbar {\n  box-sizing: border-box;\n  display: grid;\n  min-height: 100px;\n  flex: none;\n  grid-template-columns: minmax(0, 1fr) auto;\n  grid-template-rows: 40px 40px;\n  align-items: center;\n  gap: 4px 12px;\n  padding: 8px 12px 9px;\n  border-bottom: 1px solid var(--os-border);\n  background: var(--dsw-alias-bg-base);\n}\n.oh-video-mode-tabs { display: flex; width: fit-content; grid-column: 1; grid-row: 1; padding: 2px; border: 1px solid var(--os-border); border-radius: 9px; background: var(--dsw-alias-bg-layer-1); }\n.oh-video-mode-tabs button,\n.oh-video-tabs button,\n.oh-video-version-tabs button {\n  min-height: 36px;\n  border: 0;\n  border-radius: 6px;\n  padding: 4px 8px;\n  color: var(--os-muted);\n  background: transparent;\n  cursor: pointer;\n  white-space: nowrap;\n  font: 12px/1 var(--dsw-font-family);\n}\n.oh-video-mode-tabs button { min-width: 48px; }\n.oh-video-mode-tabs button:hover,\n.oh-video-tabs button:hover,\n.oh-video-version-tabs button:hover { color: var(--dsw-alias-label-primary); }\n.oh-video-mode-tabs button[aria-selected=\"true\"],\n.oh-video-tabs button[aria-selected=\"true\"],\n.oh-video-version-tabs button[aria-selected=\"true\"] { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); box-shadow: 0 1px 2px rgb(0 0 0 / 9%); font-weight: 600; }\n.oh-video-project { display: flex; min-width: 0; grid-column: 1; grid-row: 2; align-items: center; gap: 9px; color: var(--os-muted); font-size: 11px; }\n.oh-video-project select {\n  width: min(100%, 440px);\n  min-width: 0;\n  min-height: 36px;\n  border: 1px solid var(--os-border);\n  border-radius: 8px;\n  padding: 6px 28px 6px 9px;\n  color: var(--dsw-alias-label-primary);\n  background: var(--dsw-alias-bg-base);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  font: inherit;\n  font-weight: 500;\n}\n.oh-video-tabs,\n.oh-video-version-tabs { display: flex; padding: 2px; border: 1px solid var(--os-border); border-radius: 9px; }\n.oh-video-tabs { grid-column: 2; grid-row: 1; }\n.oh-video-tabs button { min-width: 56px; }\n.oh-video-panels,\n.oh-video-panels > [role=\"tabpanel\"] { display: flex; min-width: 0; min-height: 0; flex: 1; overflow: hidden; flex-direction: column; }\n.oh-video-panels > [hidden] { display: none; }\n\n.oh-video-preview-shell { display: grid; min-width: 0; min-height: 0; flex: 1; grid-template-rows: 48px minmax(0, 1fr); overflow: hidden; border-top: 2px solid var(--video-accent); background: var(--video-stage); }\n.oh-video-preview-shell[data-state=\"building\"] { border-top-color: var(--video-warning); }\n.oh-video-preview-shell[data-state=\"error\"] { border-top-color: var(--video-danger); }\n.oh-video-stagebar { display: grid; min-width: 0; grid-template-columns: auto minmax(80px, 1fr) auto; align-items: center; gap: 10px; padding: 0 10px; color: rgb(244 248 255 / 74%); background: var(--video-stage-raised); font-size: 11px; }\n.oh-video-version-tabs { border-color: rgb(255 255 255 / 13%); }\n.oh-video-version-tabs button[aria-selected=\"true\"] { color: #fff; background: rgb(255 255 255 / 12%); }\n.oh-video-preview-actions { display: flex; gap: 5px; }\n.oh-video-preview-actions button,\n.oh-video-preview-actions a { display: grid; min-width: 34px; min-height: 34px; box-sizing: border-box; place-items: center; border: 1px solid rgb(255 255 255 / 14%); border-radius: 6px; padding: 3px 8px; color: rgb(255 255 255 / 84%); background: rgb(255 255 255 / 5%); cursor: pointer; text-decoration: none; font: inherit; }\n.oh-video-preview-actions svg { width: 16px; height: 16px; }\n.oh-video-preview-actions button:hover,\n.oh-video-preview-actions a:hover { background: rgb(255 255 255 / 11%); }\n.oh-video-player-stage { display: grid; min-width: 0; min-height: 0; place-items: center; overflow: hidden; padding: 14px; background: radial-gradient(circle at 50% 40%, #1b2027, var(--video-stage) 62%); }\n.oh-video-player-stage video { display: block; width: min(100%, 1200px); height: auto; max-width: 100%; max-height: 100%; border-radius: 4px; object-fit: contain; background: #000; box-shadow: 0 16px 50px rgb(0 0 0 / 32%); }\n.oh-video-preview-shell:fullscreen { width: 100vw; height: 100vh; }\n\n.oh-video-preview-empty { display: grid; width: 100%; min-height: 0; box-sizing: border-box; flex: 1; margin: auto; place-items: center; align-content: center; gap: 9px; padding: 36px; color: rgb(244 248 255 / 70%); background: var(--video-stage); text-align: center; line-height: 1.65; }\n.oh-video-preview-empty > span { color: var(--video-accent); font-size: 32px; }\n.oh-video-preview-empty strong { color: rgb(255 255 255 / 92%); }\n.oh-video-preview-empty p { max-width: 560px; margin: 0; }\n.oh-video-preview-empty code { color: var(--dsw-alias-label-primary); }\n\n.oh-video-environment { display: grid; gap: 5px; margin-bottom: 8px; padding: 8px; border: 1px solid var(--os-border); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); }\n.oh-video-environment strong { font-size: 11px; }\n.oh-video-environment span { color: var(--os-muted); font-size: 10px; }\n.oh-video-environment em { color: var(--os-muted); font-size: 10px; font-style: normal; line-height: 1.5; }\n.oh-video-environment code { font-size: 10px; }\n.oh-video-environment span::before { content: \"●\"; margin-right: 5px; color: var(--video-danger); }\n.oh-video-environment span[data-ready]::before { color: var(--dsw-alias-state-success-primary, #45b96f); }\n.oh-video-environment button { min-height: 30px; border: 1px solid var(--os-border); border-radius: 6px; color: inherit; background: var(--dsw-alias-bg-base); cursor: pointer; font: inherit; }\n\n[data-conversation-scroll][data-ink-workbench=\"video\"][data-ink-layout=\"medium\"]:has(> [data-slot=\"conversation.session\"] > .ink-split-surface[data-open=\"true\"]) { grid-template-columns: minmax(0, 1fr) clamp(360px, 42%, 440px); }\n[data-ink-workbench=\"video\"][data-ink-layout=\"medium\"] .oh-video-project select { width: 100%; }\n\n[data-conversation-scroll][data-ink-workbench=\"video\"][data-ink-layout=\"compact\"]:has(> [data-slot=\"conversation.session\"] > .ink-split-surface[data-open=\"true\"]) { display: grid; grid-template-columns: minmax(0, 1fr); overflow: hidden; }\n[data-conversation-scroll][data-ink-workbench=\"video\"][data-ink-layout=\"compact\"]:has(> [data-slot=\"conversation.session\"] > .ink-split-surface[data-open=\"true\"])\n  > [data-slot=\"conversation.session\"] > :not(.ink-split-surface),\n[data-conversation-scroll][data-ink-workbench=\"video\"][data-ink-layout=\"compact\"]:has(> [data-slot=\"conversation.session\"] > .ink-split-surface[data-open=\"true\"])\n  > [data-composer-seat],\n[data-conversation-scroll][data-ink-workbench=\"video\"][data-ink-layout=\"compact\"]:has(> [data-slot=\"conversation.session\"] > .ink-split-surface[data-open=\"true\"]) .oh-video-studio { grid-column: 1; }\n[data-conversation-scroll][data-ink-workbench=\"video\"][data-ink-layout=\"compact\"][data-oh-studio-pane=\"studio\"]\n  > [data-slot=\"conversation.session\"] > :not(.ink-split-surface),\n[data-conversation-scroll][data-ink-workbench=\"video\"][data-ink-layout=\"compact\"][data-oh-studio-pane=\"studio\"]\n  > [data-composer-seat],\n[data-conversation-scroll][data-ink-workbench=\"video\"][data-ink-layout=\"compact\"][data-oh-studio-pane=\"chat\"] .oh-video-studio { display: none; }\n[data-conversation-scroll][data-ink-workbench=\"video\"][data-ink-layout=\"compact\"] .oh-game-mobile-switcher { display: flex; position: absolute; top: 8px; right: 8px; z-index: 20; border-color: var(--dsw-alias-border-l1); box-shadow: 0 4px 14px rgb(0 0 0 / 12%); }\n[data-conversation-scroll][data-ink-workbench=\"video\"][data-ink-layout=\"compact\"] .oh-video-toolbar { min-height: 142px; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 44px 44px 38px; align-content: center; gap: 2px 6px; padding: 4px 8px; }\n[data-conversation-scroll][data-ink-workbench=\"video\"][data-ink-layout=\"compact\"] .oh-video-toolbar > .oh-workbench-cluster { grid-column: 1 / -1; grid-row: 1; width: fit-content; }\n[data-conversation-scroll][data-ink-workbench=\"video\"][data-ink-layout=\"compact\"] .oh-video-tabs { grid-column: 2; grid-row: 2; justify-self: end; }\n[data-conversation-scroll][data-ink-workbench=\"video\"][data-ink-layout=\"compact\"] .oh-video-project { grid-column: 1; grid-row: 2; }\n[data-conversation-scroll][data-ink-workbench=\"video\"][data-ink-layout=\"compact\"] .oh-video-stagebar { grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 42px 38px; gap: 2px 6px; padding: 3px 7px; }\n[data-conversation-scroll][data-ink-workbench=\"video\"][data-ink-layout=\"compact\"] .oh-video-preview-shell { grid-template-rows: 86px minmax(0, 1fr); }\n[data-conversation-scroll][data-ink-workbench=\"video\"][data-ink-layout=\"compact\"] .oh-video-version-tabs { grid-column: 1; grid-row: 1; }\n[data-conversation-scroll][data-ink-workbench=\"video\"][data-ink-layout=\"compact\"] .oh-video-preview-actions { grid-column: 2; grid-row: 1 / 3; }\n\n/* The short-drama studio occupies only the plugin seat. DSH keeps its own Chat,\n   Composer, model, approvals and history mounted beside this surface. */\n[data-conversation-scroll][data-ink-workbench=\"drama\"]:has(> [data-slot=\"conversation.session\"] > .ink-split-surface[data-open=\"true\"]) {\n  --oh-drama-files-width: 0px;\n  --oh-drama-chat-width: 0px;\n  grid-template-columns: var(--oh-drama-files-width) minmax(0, 1fr) var(--oh-drama-chat-width);\n  grid-template-rows: var(--oh-drama-toolbar-height, 44px) minmax(0, 1fr);\n  overflow: hidden;\n}\n[data-conversation-scroll][data-ink-workbench=\"drama\"][data-oh-drama-files=\"open\"]:has(> [data-slot=\"conversation.session\"] > .ink-split-surface[data-open=\"true\"]) { --oh-drama-files-width: 200px; }\n[data-conversation-scroll][data-ink-workbench=\"drama\"][data-oh-drama-chat=\"open\"]:has(> [data-slot=\"conversation.session\"] > .ink-split-surface[data-open=\"true\"]) { --oh-drama-chat-width: clamp(320px, 34%, 440px); overflow-y: auto; }\n[data-conversation-scroll][data-ink-workbench=\"drama\"]:has(> [data-slot=\"conversation.session\"] > .ink-split-surface[data-open=\"true\"]) > [data-slot=\"conversation.session\"] > :not(.ink-split-surface),\n[data-conversation-scroll][data-ink-workbench=\"drama\"]:has(> [data-slot=\"conversation.session\"] > .ink-split-surface[data-open=\"true\"]) > [data-composer-seat] { grid-column: 3; grid-row: 1 / 3; }\n[data-conversation-scroll][data-ink-workbench=\"drama\"][data-oh-drama-chat=\"closed\"] > [data-slot=\"conversation.session\"] > :not(.ink-split-surface),\n[data-conversation-scroll][data-ink-workbench=\"drama\"][data-oh-drama-chat=\"closed\"] > [data-composer-seat] { display: none; }\n[data-workbench=\"drama\"] > .ink-tree { grid-column: 1; grid-row: 2; top: var(--oh-drama-toolbar-height, 44px); height: calc(var(--ink-scroll-height, 100%) - var(--oh-drama-toolbar-height, 44px)); border-top: 1px solid var(--os-border); }\n[data-workbench=\"drama\"][data-drama-files=\"closed\"] > .ink-tree { display: none; }\n[data-workbench=\"drama\"] > .ink-tree > .ink-brand { display: none; }\n[data-workbench=\"drama\"] > .ink-editor { grid-column: 2; grid-row: 2; top: var(--oh-drama-toolbar-height, 44px); height: calc(var(--ink-scroll-height, 100%) - var(--oh-drama-toolbar-height, 44px)); min-width: 0; border-left: 0; }\n[data-workbench=\"drama\"] > .ink-editor[data-drama-canvas] > header { display: none; }\n.oh-drama-workspace-toolbar { position: sticky; z-index: 12; top: 0; align-self: start; display: flex; min-width: 0; min-height: 44px; grid-column: 1 / 3; grid-row: 1 / -1; align-items: center; flex-wrap: wrap; gap: 8px 12px; box-sizing: border-box; padding: 7px 12px; border-bottom: 1px solid var(--os-border); color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); font: 12px/1.5 var(--dsw-font-family); }\n.oh-drama-workspace-brand { display: flex; min-width: 0; align-items: center; gap: 12px; }\n.oh-drama-workspace-brand .ink-mode-tabs { margin: 0; padding: 2px; }\n.oh-drama-workspace-brand .ink-mode-tabs button { min-height: 24px; padding: 1px 7px; }\n.oh-drama-episode-picker { display: flex; min-width: 0; align-items: center; gap: 6px; color: var(--os-muted); font-size: 11px; }\n.oh-drama-episode-picker select { max-width: 150px; min-width: 72px; height: 28px; box-sizing: border-box; border: 1px solid var(--os-border); border-radius: 6px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); font: inherit; }\n.oh-drama-workspace-views { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--os-border); border-radius: 6px; }\n.oh-drama-workspace-views button { min-height: 24px; border: 0; border-radius: 4px; padding: 0 9px; color: var(--os-muted); background: transparent; cursor: pointer; font: inherit; font-size: 11px; }\n.oh-drama-workspace-views button[aria-selected=\"true\"] { color: var(--dsw-alias-state-business-primary); background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 8%, transparent); }\n.oh-drama-workspace-actions { display: flex; flex: 1; justify-content: flex-end; align-items: center; gap: 5px; }\n.oh-drama-workspace-actions button { min-height: 27px; box-sizing: border-box; border: 1px solid var(--os-border); border-radius: 5px; padding: 2px 8px; color: var(--os-muted); background: var(--dsw-alias-bg-base); cursor: pointer; font: inherit; font-size: 11px; white-space: nowrap; }\n.oh-drama-workspace-actions button[aria-expanded=\"true\"] { color: var(--dsw-alias-state-business-primary); border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 35%, var(--os-border)); }\n.oh-drama-workspace-toolbar button:hover { background: var(--dsw-alias-interactive-bg-hover); }\n.oh-drama-workspace-toolbar button:focus-visible,\n.oh-drama-workspace-toolbar select:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 2px; }\n[data-drama-canvas] > .ink-production { overflow: hidden; }\n.ink-production-details { position: relative; flex: none; }\n.ink-production .ink-shot-list-trigger { color: var(--os-muted); }\n.ink-production .ink-shot-list-trigger[aria-pressed=\"true\"] { color: var(--dsw-alias-state-business-primary); }\n.ink-card-details { margin-top: 8px; color: var(--os-muted); font-size: 11px; }\n.ink-card-details summary { cursor: pointer; }\n.ink-card-details > :not(summary) { margin-top: 6px; }\n.ink-production:has(> .ink-canvas-shell) { height: 100%; min-height: 0; }\n.ink-production:has(> .ink-canvas-shell) .ink-production-status { position: relative; margin-top: 0; }\n.ink-production:has(> .ink-canvas-shell) .ink-status-pills { padding: 7px 12px; }\n.ink-production:has(> .ink-canvas-shell) .ink-production-details { position: absolute; z-index: 15; top: 100%; right: 12px; left: 12px; display: flex; flex-direction: column; gap: 8px; max-height: min(55vh, 420px, calc(var(--ink-scroll-height, 720px) - 120px)); overflow: auto; box-shadow: 0 6px 24px rgb(0 0 0 / 10%); }\n.ink-production:has(> .ink-canvas-shell) .ink-production-details .ink-status-panel { position: static; margin-top: 0; max-height: none; box-shadow: none; }\n.ink-canvas-shell { min-height: 240px; flex: 1 1 0; }\n.ink-canvas-viewport { background-color: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 75%, var(--dsw-alias-bg-base)); }\n.ink-canvas-toolbar { order: 2; justify-content: space-between; border-top: 1px solid var(--os-border); border-bottom: 0; background: var(--dsw-alias-bg-base); }\n.ink-canvas-help { max-width: 70%; font-size: 10px; }\n.ink-canvas-group-label { position: absolute; color: var(--dsw-alias-label-secondary); font: 500 14px/1.5 var(--dsw-font-family); white-space: nowrap; pointer-events: none; }\n.ink-canvas article.ink-canvas-node { display: flex; overflow: visible; gap: 0; padding: 0; border-color: var(--os-border); border-radius: 9px; background: var(--dsw-alias-bg-base); box-shadow: 0 2px 8px rgb(0 0 0 / 4%); cursor: default; transition: opacity .15s ease; }\n.ink-canvas article.ink-canvas-node[data-dimmed=\"true\"],\n.ink-canvas svg g[data-dimmed=\"true\"] { opacity: .25; }\n.ink-canvas article.ink-canvas-node[data-selected] { border-color: var(--dsw-alias-state-business-primary); box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-business-primary) 12%, transparent), 0 2px 8px rgb(0 0 0 / 4%); }\n.ink-canvas article.ink-canvas-node[data-node-type=\"story\"] { border-color: color-mix(in srgb, var(--dsw-alias-state-warn-label) 18%, var(--os-border)); background: color-mix(in srgb, var(--dsw-alias-state-warn-label) 4%, var(--dsw-alias-bg-base)); }\n.ink-canvas-node-head { display: flex; min-height: 36px; flex: none; justify-content: space-between; align-items: center; gap: 8px; padding: 0 12px; border-bottom: 1px solid var(--os-border); border-radius: 8px 8px 0 0; cursor: grab; }\n.ink-canvas-node-head strong { color: var(--dsw-alias-label-primary); font-size: 12px; font-weight: 500; }\n.ink-canvas-node-head small { flex: none; font-size: 10px; }\n.ink-canvas-node-media { position: relative; display: flex; height: 154px; min-height: 0; flex: none; justify-content: center; align-items: center; overflow: hidden; background: var(--dsw-alias-button-ghost-active-fill); }\n.ink-canvas-node-media img,\n.ink-canvas-node-media video { display: block; width: 100%; height: 100%; object-fit: contain; }\n.ink-canvas-node-placeholder { display: flex; width: 100%; height: 100%; justify-content: center; align-items: center; color: var(--os-muted); background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 3%, var(--dsw-alias-bg-base)); font-size: 12px; }\n.ink-canvas-node-copy { min-height: 0; flex: none; overflow: hidden; margin: 10px 12px 5px; color: var(--dsw-alias-label-secondary); font-size: 11.5px; line-height: 1.7; white-space: pre-line; overflow-wrap: anywhere; }\n.ink-canvas-node-meta { display: flex; min-height: 20px; flex: none; align-items: center; flex-wrap: wrap; gap: 6px; padding: 0 12px; color: var(--os-muted); font-size: 10px; }\n.ink-canvas-node-actions { display: flex; min-height: 33px; flex: none; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 4px; margin-top: auto; padding: 6px 10px; border-top: 1px solid var(--os-border); }\n.ink-production .ink-canvas-node-actions button { min-height: 25px; border: 0; padding: 3px 5px; color: var(--dsw-alias-state-business-primary); background: transparent; font-size: 10.5px; }\n.ink-canvas-node-versions { display: flex; min-height: 32px; flex: none; align-items: center; gap: 5px; overflow-x: auto; padding: 2px 12px 6px; }\n.ink-production .ink-canvas-node-versions button { position: relative; width: 26px; height: 20px; overflow: hidden; flex: none; padding: 0; border-radius: 3px; }\n.ink-canvas-version-badge { position: absolute; inset: auto 0 0 0; padding: 0 2px; color: #fff; background: rgb(0 0 0 / 62%); font-size: 8.5px; line-height: 11px; text-align: center; pointer-events: none; }\n.ink-canvas-node-versions button[aria-pressed=\"true\"] { outline: 1px solid var(--dsw-alias-state-business-primary); outline-offset: 1px; }\n.ink-canvas-node-versions img,\n.ink-canvas-node-versions video { width: 100%; height: 100%; object-fit: cover; }\n.ink-canvas-node-versions > span { font-size: 10px; }\n.ink-canvas-context { display: flex; min-height: 38px; flex: none; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 12px; border-top: 1px solid var(--os-border); color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-base); font-size: 11px; }\n.ink-canvas-context-copy { overflow: hidden; min-width: 0; text-overflow: ellipsis; white-space: nowrap; }\n.ink-canvas-context button { flex: none; }\n.ink-canvas .ink-canvas-node p,\n.ink-canvas .ink-canvas-node span { white-space: normal; }\n.ink-canvas .ink-canvas-node strong { min-width: 0; }\n.ink-canvas .ink-canvas-node-meta span { white-space: nowrap; }\n\n[data-conversation-scroll][data-ink-workbench=\"drama\"][data-ink-layout=\"medium\"][data-oh-drama-files=\"open\"]:has(> [data-slot=\"conversation.session\"] > .ink-split-surface[data-open=\"true\"]) { --oh-drama-files-width: 160px; }\n[data-conversation-scroll][data-ink-workbench=\"drama\"][data-ink-layout=\"medium\"][data-oh-drama-chat=\"open\"]:has(> [data-slot=\"conversation.session\"] > .ink-split-surface[data-open=\"true\"]) { --oh-drama-chat-width: clamp(240px, 34%, 320px); }\n[data-ink-workbench=\"drama\"][data-ink-layout=\"medium\"] .ink-production-bar { flex-wrap: wrap; gap: 8px; }\n[data-ink-workbench=\"drama\"][data-ink-layout=\"medium\"] .ink-production-tabs { min-height: 28px; flex-shrink: 0; }\n[data-ink-workbench=\"drama\"][data-ink-layout=\"medium\"] .ink-production-tabs button { white-space: nowrap; }\n[data-ink-workbench=\"drama\"][data-ink-layout=\"medium\"] .ink-production-meta { flex-wrap: wrap; white-space: nowrap; }\n[data-conversation-scroll][data-ink-workbench=\"drama\"][data-ink-layout=\"compact\"]:has(> [data-slot=\"conversation.session\"] > .ink-split-surface[data-open=\"true\"]) { --oh-drama-files-width: 0px; --oh-drama-chat-width: 0px; grid-template-columns: 0 minmax(0, 1fr) 0; }\n[data-conversation-scroll][data-ink-workbench=\"drama\"][data-ink-layout=\"compact\"][data-oh-drama-chat=\"open\"]:has(> [data-slot=\"conversation.session\"] > .ink-split-surface[data-open=\"true\"]) { grid-template-columns: 0 0 minmax(0, 1fr); }\n[data-conversation-scroll][data-ink-workbench=\"drama\"][data-ink-layout=\"compact\"][data-oh-drama-chat=\"open\"]:has(> [data-slot=\"conversation.session\"] > .ink-split-surface[data-open=\"true\"]) > [data-slot=\"conversation.session\"] > :not(.ink-split-surface),\n[data-conversation-scroll][data-ink-workbench=\"drama\"][data-ink-layout=\"compact\"][data-oh-drama-chat=\"open\"]:has(> [data-slot=\"conversation.session\"] > .ink-split-surface[data-open=\"true\"]) > [data-composer-seat] { grid-row: 2; }\n[data-ink-workbench=\"drama\"][data-ink-layout=\"compact\"] .oh-drama-workspace-toolbar { grid-column: 1 / -1; gap: 5px 7px; padding: 6px 8px; }\n[data-ink-workbench=\"drama\"][data-ink-layout=\"compact\"] .oh-drama-workspace-brand { gap: 7px; }\n[data-ink-workbench=\"drama\"][data-ink-layout=\"compact\"] .oh-drama-workspace-brand .ink-mode-tabs button { padding-inline: 5px; font-size: 10px; }\n[data-ink-workbench=\"drama\"][data-ink-layout=\"compact\"] .oh-drama-episode-picker > span { display: none; }\n[data-ink-workbench=\"drama\"][data-ink-layout=\"compact\"] .oh-drama-episode-picker select { max-width: 78px; min-width: 65px; font-size: 10px; }\n[data-ink-workbench=\"drama\"][data-ink-layout=\"compact\"] .oh-drama-workspace-actions { flex: 1; }\n[data-ink-workbench=\"drama\"][data-ink-layout=\"compact\"] .oh-drama-workspace-actions button { padding-inline: 6px; font-size: 10px; }\n[data-ink-workbench=\"drama\"][data-ink-layout=\"compact\"] .ink-tree { position: absolute; z-index: 16; top: var(--oh-drama-toolbar-height, 44px); left: 0; width: min(220px, 70%); height: calc(100% - var(--oh-drama-toolbar-height, 44px)); box-shadow: 5px 0 18px rgb(0 0 0 / 8%); }\n[data-ink-workbench=\"drama\"][data-ink-layout=\"compact\"][data-oh-drama-chat=\"open\"] .ink-editor,\n[data-ink-workbench=\"drama\"][data-ink-layout=\"compact\"][data-oh-drama-chat=\"open\"] .ink-tree { display: none; }\n[data-ink-workbench=\"drama\"][data-ink-layout=\"compact\"] .ink-canvas-help { display: none; }\n[data-ink-workbench=\"drama\"][data-ink-layout=\"compact\"] .ink-canvas-toolbar { justify-content: flex-start; }\n.ink-canvas-edge-label { fill: var(--dsw-alias-label-secondary); opacity: .45; paint-order: stroke; stroke: var(--dsw-alias-bg-base); stroke-width: 5px; stroke-linejoin: round; text-anchor: middle; font: 10px var(--dsw-font-family); }\n.ink-canvas-edge-label[data-active] { opacity: .9; fill: var(--dsw-alias-state-business-primary); }\n.ink-canvas g[data-edge-kind=\"sequence\"] path:not([data-active]) { opacity: .3; stroke-dasharray: 5 5; }\n.ink-canvas-node-copy > strong { display: block; margin-bottom: 5px; color: var(--dsw-alias-label-primary); font-size: 13px; font-weight: 500; }\n.ink-canvas-node-copy > p { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; margin: 0; }\n.ink-canvas-node-head > span { flex: none; font-size: 10px; }\n.ink-canvas-context-copy > small { margin-right: 7px; color: var(--os-muted); }\n.ink-canvas-context-copy > strong { font-weight: 500; }\n.ink-canvas .ink-canvas-node-head { min-height: 50px; gap: 8px; }\n.ink-canvas-node-head > div { min-width: 0; }\n.ink-canvas-node-head > div > small { display: block; margin-bottom: 2px; font-size: 9px; }\n.ink-canvas-node-head > div > strong { display: block; overflow: hidden; font-size: 13px; line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; }\n.ink-canvas-node-media { height: 136px; }\n.ink-canvas-node[data-node-type=\"asset\"] .ink-canvas-node-media { height: 124px; }\n.ink-canvas-node-copy { margin: 8px 12px 4px; line-height: 1.5; }\n.ink-canvas-node[data-node-type=\"story\"] .ink-canvas-node-copy > p { -webkit-line-clamp: 5; }\n.ink-canvas-node-actions:empty { display: none; }\n.ink-canvas-node-actions { min-height: 29px; padding-block: 4px; }\n.ink-canvas-node-versions { min-height: 27px; padding-bottom: 4px; }\n.ink-canvas-node-meta { min-height: 18px; }\n.ink-canvas-edge-label { opacity: 0; }\n.ink-canvas-edge-label[data-active] { opacity: .85; }\n.ink-canvas path:not([data-active]) { opacity: .35; }\n.oh-drama-empty-workspace { display: flex; min-height: 240px; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 32px; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-base); font: 13px/1.8 var(--dsw-font-family); text-align: center; }\n.oh-drama-empty-workspace strong { color: var(--dsw-alias-label-primary); font-size: 17px; font-weight: 500; }\n.oh-drama-empty-workspace p { max-width: 400px; margin: 0; }\n.oh-drama-empty-workspace button { margin-top: 8px; border: 1px solid var(--os-border); border-radius: 6px; padding: 7px 14px; color: var(--dsw-alias-state-business-primary); background: var(--dsw-alias-bg-layer-1); cursor: pointer; font: inherit; }\n\n/* Games share the host theme and conversation; only their creator seat changes. */\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-oh-game-chat=\"closed\"]:has(> [data-slot=\"conversation.session\"] > .ink-split-surface[data-open=\"true\"]) { grid-template-columns: minmax(0, 1fr) 0; }\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-oh-game-chat=\"closed\"] > [data-slot=\"conversation.session\"] > :not(.ink-split-surface),\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-oh-game-chat=\"closed\"] > [data-composer-seat] { display: none; }\n.oh-game-studio .oh-game-toolbar { display: flex; min-height: 56px; flex-wrap: wrap; gap: 8px 12px; padding: 9px 14px; }\n.oh-game-studio .oh-workbench-cluster { display: flex; min-width: 0; align-items: center; gap: 10px; }\n.oh-game-studio .oh-game-mode-tabs { gap: 1px; margin: 0; padding: 2px; border: 1px solid var(--os-border); border-radius: 6px; }\n.oh-game-studio .oh-game-mode-tabs button { min-width: 0; min-height: 26px; padding: 3px 7px; font-size: 11px; }\n.oh-game-studio .oh-game-project { min-width: 0; max-width: 330px; flex: 1 1 165px; }\n.oh-game-studio .oh-game-project > span { display: none; }\n.oh-game-studio .oh-game-project select { width: 100%; min-height: 32px; border-radius: 6px; font-size: 11px; }\n.oh-game-toolbar-actions { display: flex; flex: none; align-items: center; gap: 5px; }\n.oh-game-toolbar-actions > button,\n.oh-game-document-body > header button,\n.oh-game-create-empty button,\n.oh-game-design-empty > button { min-height: 30px; border: 1px solid var(--os-border); border-radius: 6px; padding: 4px 10px; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-base); cursor: pointer; font: 11px/1.5 var(--dsw-font-family); }\n.oh-game-toolbar-actions > button:hover,\n.oh-game-document-body > header button:hover,\n.oh-game-create-empty button:hover { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-1); }\n.oh-game-toolbar-actions > button[aria-expanded=\"true\"] { color: var(--dsw-alias-state-business-primary); border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 35%, var(--os-border)); background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 4%, var(--dsw-alias-bg-base)); }\n.oh-game-studio .oh-game-tabs { min-width: 0; flex: none; gap: 2px; margin-left: auto; border-radius: 6px; }\n.oh-game-studio .oh-game-tabs button { min-width: 0; min-height: 29px; padding: 4px 11px; font-size: 11px; white-space: nowrap; }\n.oh-game-studio button:focus-visible,\n.oh-game-documents select:focus-visible,\n.oh-game-documents textarea:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 2px; }\n.oh-game-play-panel { gap: 15px; box-sizing: border-box; padding: 22px 24px 14px; background: var(--dsw-alias-bg-layer-1); }\n.oh-game-play-panel > .oh-game-preview-shell { min-height: 180px; border: 1px solid var(--os-border); border-radius: 8px; grid-template-rows: 40px minmax(0, 1fr); box-shadow: 0 2px 12px rgb(0 0 0 / 3%); }\n.oh-game-play-panel > .oh-game-preview-shell[data-update=\"pending\"],\n.oh-game-play-panel > .oh-game-preview-shell[data-runtime-error] { grid-template-rows: auto 40px minmax(0, 1fr); }\n.oh-game-play-panel > .oh-game-preview-shell[data-update=\"pending\"][data-runtime-error] { grid-template-rows: auto auto 40px minmax(0, 1fr); }\n.oh-game-preview-shell:fullscreen { border: 0; border-radius: 0; width: 100%; height: 100%; }\n.oh-game-preview-status { color: var(--dsw-alias-label-secondary); border-bottom: 1px solid var(--os-border); background: var(--dsw-alias-bg-base); }\n.oh-game-preview-status button { min-height: 28px; border-color: var(--os-border); color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-base); font-size: 10px; }\n.oh-game-preview-status button:hover { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-1); }\n.oh-game-focus-hint { color: var(--dsw-alias-label-secondary); }\n.oh-game-preview-status .oh-game-device { width: 27px; padding-inline: 3px; }\n.oh-game-device[aria-pressed=\"true\"] { color: var(--dsw-alias-state-business-primary); background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 7%, var(--dsw-alias-bg-base)); }\n.oh-game-preview-shell[data-device=\"phone\"] .oh-game-iframe-stage { place-items: center; }\n.oh-game-preview-shell[data-device=\"phone\"] iframe { aspect-ratio: 9 / 19.5; width: auto; max-width: min(390px, 100%); height: 100%; max-height: 100%; border: 1px solid rgb(255 255 255 / 18%); border-radius: 14px; justify-self: center; align-self: center; }\n.oh-game-preview-shell:fullscreen[data-device=\"phone\"] iframe { aspect-ratio: 9 / 19.5; width: auto; max-width: min(430px, 100vw); height: 100%; max-height: 100%; }\n.oh-game-new-version { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 13px; color: var(--dsw-alias-label-primary); border-bottom: 1px solid var(--os-border); background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 5%, var(--dsw-alias-bg-base)); }\n.oh-game-new-version > div { min-width: 0; display: flex; flex-direction: column; gap: 4px; }\n.oh-game-new-version strong { font-size: 11px; font-weight: 500; }\n.oh-game-new-version span { color: var(--dsw-alias-label-secondary); font-size: 10px; }\n.oh-game-new-version > button { flex: none; min-height: 29px; border: 1px solid var(--os-border); border-radius: 5px; padding: 3px 9px; color: var(--dsw-alias-state-business-primary); background: var(--dsw-alias-bg-base); font: 11px var(--dsw-font-family); cursor: pointer; }\n.oh-game-play-panel .oh-game-preview-empty { color: var(--dsw-alias-label-secondary); border-radius: 8px; background: var(--dsw-alias-bg-base); }\n.oh-game-documents { display: flex; flex: 1; min-height: 0; overflow: hidden; background: var(--dsw-alias-bg-base); }\n.oh-game-documents > nav { width: 178px; min-width: 0; flex: none; overflow: auto; box-sizing: border-box; padding: 21px 10px; border-right: 1px solid var(--os-border); background: var(--dsw-alias-bg-layer-1); }\n.oh-game-documents nav button { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 6px; min-height: 34px; border: 0; border-radius: 5px; padding: 8px 9px; color: var(--dsw-alias-label-secondary); background: transparent; text-align: left; font: 11px/1.7 var(--dsw-font-family); cursor: pointer; overflow-wrap: anywhere; }\n.oh-game-documents nav button[aria-current=\"page\"] { color: var(--dsw-alias-state-business-primary); background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 7%, transparent); }\n.oh-game-documents nav button > i { width: 5px; height: 5px; flex: none; border-radius: 50%; background: var(--dsw-alias-state-business-primary); }\n.oh-game-documents nav details { margin-top: 17px; color: var(--dsw-alias-label-secondary); font-size: 10px; }\n.oh-game-documents nav summary { padding: 8px; cursor: pointer; }\n.oh-game-document-body { display: flex; min-height: 0; min-width: 0; flex: 1; flex-direction: column; overflow: auto; }\n.oh-game-document-body > header { display: flex; flex: none; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 23px 26px 20px; border-bottom: 1px solid var(--os-border); }\n.oh-game-document-body > header h2 { margin: 0; color: var(--dsw-alias-label-primary); font-size: 19px; font-weight: 550; line-height: 1.5; }\n.oh-game-document-body > header > div:last-child { display: flex; align-items: center; gap: 6px; }\n.oh-game-draft-label { display: block; margin-top: 8px; color: var(--dsw-alias-label-secondary); font-size: 10px; }\n.oh-game-document-body > textarea { display: block; box-sizing: border-box; width: 100%; min-height: 240px; flex: 1; resize: none; border: 0; padding: 24px 28px 40px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); font: 13px/1.9 var(--dsw-font-family); outline-offset: -3px; }\n.oh-game-document-body > .ink-markdown { min-width: 0; overflow: visible; padding: 24px 28px 35px; font-size: 13px; }\n.oh-game-document-source { flex: none; padding: 15px 27px 20px; border-top: 1px solid var(--os-border); color: var(--dsw-alias-label-secondary); font-size: 10px; }\n.oh-game-document-source summary { cursor: pointer; }\n.oh-game-document-source code { display: block; margin-top: 12px; overflow-wrap: anywhere; }\n.oh-game-doc-picker { display: none; }\n.oh-game-create-empty { display: flex; min-height: 0; flex: 1; overflow: auto; flex-direction: column; align-items: center; justify-content: center; box-sizing: border-box; gap: 17px; padding: 35px; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-layer-1); text-align: center; }\n.oh-game-create-empty > span { display: grid; width: 64px; height: 64px; place-items: center; border: 1px solid var(--os-border); border-radius: 18px; color: var(--dsw-alias-state-business-primary); background: var(--dsw-alias-bg-base); font-size: 31px; }\n.oh-game-create-empty > small { font-size: 11px; }\n.oh-game-create-empty h2 { margin: 0; color: var(--dsw-alias-label-primary); font-weight: 500; font-size: 24px; line-height: 1.8; }\n.oh-game-create-empty p { margin: 0; font-size: 12px; line-height: 2; }\n.oh-game-create-empty > div { display: flex; justify-content: center; flex-wrap: wrap; gap: 9px; }\n.oh-game-create-empty .oh-game-primary { padding: 8px 15px; border-color: var(--dsw-alias-state-business-primary); color: var(--dsw-alias-static-white, white); background: var(--dsw-alias-state-business-primary); }\n.oh-game-studio[data-oh-game-narrow] .oh-game-play-panel { gap: 12px; padding: 15px 10px 10px; }\n.oh-game-studio[data-oh-game-narrow] .oh-game-documents { flex-direction: column; }\n.oh-game-studio[data-oh-game-narrow] .oh-game-documents > nav { display: none; }\n.oh-game-studio[data-oh-game-narrow] .oh-game-doc-picker { display: flex; flex: none; align-items: center; gap: 8px; padding: 10px; color: var(--dsw-alias-label-secondary); font-size: 10px; }\n.oh-game-doc-picker select { width: 100%; min-width: 0; flex: 1; border: 1px solid var(--os-border); border-radius: 5px; padding: 5px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); font: inherit; }\n.oh-game-studio[data-oh-game-narrow] .oh-game-document-body > header { padding: 15px 13px; }\n.oh-game-studio[data-oh-game-narrow] .oh-game-document-body > header h2 { font-size: 16px; }\n.oh-game-studio[data-oh-game-narrow] .oh-game-document-body > textarea,\n.oh-game-studio[data-oh-game-narrow] .oh-game-document-body > .ink-markdown { padding: 18px 13px; }\n/* 制作/对话 owns the chat drawer toggle below 720px; keep the workspace refresh button reachable. */\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-chat-toggle { display: none; }\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-toolbar { min-height: 0; padding: 9px 10px; gap: 7px 9px; }\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-toolbar > .oh-workbench-cluster { width: calc(100% - 128px); }\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-studio[data-oh-game-narrow] .oh-game-toolbar { min-height: 0; padding: 51px 10px 9px; gap: 7px 9px; }\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-studio[data-oh-game-narrow] .oh-game-toolbar > .oh-workbench-cluster { width: 100%; }\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-mode-tabs button,\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-tabs button { min-height: 31px; }\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-project { min-width: 0; max-width: none; }\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-project select { min-height: 32px; }\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-play-panel > .oh-game-preview-shell { grid-template-rows: 40px minmax(0, 1fr); }\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-play-panel > .oh-game-preview-shell[data-update=\"pending\"],\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-play-panel > .oh-game-preview-shell[data-runtime-error] { grid-template-rows: auto 40px minmax(0, 1fr); }\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-play-panel > .oh-game-preview-shell[data-update=\"pending\"][data-runtime-error] { grid-template-rows: auto auto 40px minmax(0, 1fr); }\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-preview-status button { min-height: 28px; }\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-preview-status { gap: 5px; padding-inline: 7px; }\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-studio[data-oh-game-narrow] .oh-game-preview-status { flex-wrap: wrap; align-content: center; padding-block: 4px; }\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-studio[data-oh-game-narrow] .oh-game-preview-shell { grid-template-rows: 72px minmax(0, 1fr); }\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-studio[data-oh-game-narrow] .oh-game-preview-shell[data-update=\"pending\"],\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-studio[data-oh-game-narrow] .oh-game-preview-shell[data-runtime-error] { grid-template-rows: auto 72px minmax(0, 1fr); }\n[data-conversation-scroll][data-ink-workbench=\"game\"][data-ink-layout=\"compact\"] .oh-game-studio[data-oh-game-narrow] .oh-game-preview-shell[data-update=\"pending\"][data-runtime-error] { grid-template-rows: auto auto 72px minmax(0, 1fr); }\n\n.ink-context-fallback { position:fixed;z-index:30;left:18px;bottom:18px;box-sizing:border-box;width:min(400px,calc(100vw - 36px));max-height:45dvh;overflow:auto;padding:16px;border:1px solid var(--dsw-alias-border-l2,#dbe2ed);border-radius:10px;box-shadow:0 8px 32px rgb(0 0 0 / 14%);color:var(--dsw-alias-label-primary,#222);background:var(--dsw-alias-bg-base,#fff);font:12px/1.8 var(--dsw-font-family,system-ui); }\n.ink-context-fallback header { display:flex;align-items:center;justify-content:space-between;gap:15px; }.ink-context-fallback strong { font-size:13px; }.ink-context-fallback button { cursor:pointer;border:1px solid var(--dsw-alias-border-l2,#dbe2ed);border-radius:5px;padding:4px 9px;color:inherit;background:var(--dsw-alias-bg-layer-1,#f6f7fa);font:inherit; }.ink-context-fallback header button { border:0;background:transparent;font-size:18px; }.ink-context-fallback p { margin:9px 0;color:var(--dsw-alias-label-secondary,#697386); }.ink-context-fallback summary { margin-top:10px;cursor:pointer; }.ink-context-fallback pre { white-space:pre-wrap;overflow-wrap:anywhere;font:inherit; }.ink-context-fallback button:focus-visible,.ink-context-fallback summary:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary,#668be3);outline-offset:2px; }\n\n.oh-confirm-inline { display: inline-flex; align-items: center; gap: 6px; }\n.oh-confirm-danger { border-color: var(--dsw-alias-state-error-primary) !important; color: var(--dsw-alias-state-error-primary) !important; background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, var(--dsw-alias-bg-base)) !important; font-weight: 600; }\n.oh-confirm-cancel { opacity: .82; }\n.oh-canvas-controls-sep { width: 1px; height: 14px; margin-inline: 2px; background: var(--os-border); flex: none; }\n.oh-canvas-filter-empty { position: absolute; inset: 12px auto auto 50%; transform: translateX(-50%); z-index: 4; display: inline-flex; align-items: center; gap: 10px; padding: 6px 12px; border: 1px solid var(--os-border); border-radius: 999px; background: var(--dsw-alias-bg-base); box-shadow: 0 4px 16px rgb(0 0 0 / 10%); font-size: 12px; color: var(--os-muted); }\n.oh-canvas-filter-empty button { cursor: pointer; border: 1px solid var(--os-border); border-radius: 999px; padding: 2px 10px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-1); font: inherit; }\n.ink-collapsed-nav { display: inline-flex; align-items: center; gap: 4px; flex: none; }\n.ink-collapsed-nav > button { cursor: pointer; border: 1px solid var(--os-border); border-radius: 5px; padding: 3px 7px; color: var(--dsw-alias-label-secondary); background: transparent; font: inherit; line-height: 1.2; }\n.ink-collapsed-nav > button:hover { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-1); }\n.ink-error { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }\n.ink-error > button { cursor: pointer; flex: none; border: 1px solid currentcolor; border-radius: 5px; padding: 2px 8px; color: inherit; background: transparent; font: inherit; }\n\n/* ── third column: the conversation ──────────────────────────────────────\n   Upstream's third column is DSH's native chat, so its stylesheet has no\n   rules for one. This block draws it with the same tokens (and the same\n   serif-free UI font) so the three columns read as one surface. */\n.ink-chat{\n  display:flex;flex-direction:column;min-width:0;min-height:0;\n  background:var(--dsw-specific-sidebar-fill);\n}\n.ink-chat-head{\n  display:flex;align-items:center;gap:8px;\n  padding:10px 12px;border-bottom:1px solid var(--os-border);\n  font:12px/1.4 var(--dsw-font-family);color:var(--os-muted);\n}\n.ink-chat-head strong{color:var(--dsw-alias-label-primary);font-weight:600;font-size:12.5px}\n.ink-chat-log{\n  flex:1;min-height:0;overflow:auto;padding:12px;\n  display:flex;flex-direction:column;gap:10px;\n  font:13px/1.7 var(--dsw-font-family);color:var(--dsw-alias-label-primary);\n}\n.ink-chat-msg{white-space:pre-wrap;overflow-wrap:anywhere;border-radius:10px;padding:8px 10px;max-width:100%}\n.ink-chat-msg[data-role=\"user\"]{background:var(--os-accent-soft);align-self:flex-end;max-width:92%}\n.ink-chat-msg[data-role=\"assistant\"]{background:var(--dsw-alias-bg-layer-1)}\n.ink-chat-msg[data-role=\"system\"]{background:transparent;color:var(--os-muted);font-size:12px;padding:2px 4px}\n.ink-chat-hint{\n  margin:auto;text-align:center;color:var(--os-muted);\n  font:13px/1.9 var(--dsw-font-family);padding:0 16px;\n}\n.ink-chat-form{display:flex;gap:8px;padding:10px 12px;border-top:1px solid var(--os-border)}\n.ink-chat-form textarea{\n  flex:1;min-height:60px;max-height:160px;resize:vertical;\n  border:1px solid var(--os-border);border-radius:10px;padding:8px 10px;\n  background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);\n  font:13px/1.6 var(--dsw-font-family);outline:none;\n}\n.ink-chat-form textarea:focus{border-color:var(--os-accent)}\n.ink-chat-form button{\n  align-self:flex-end;border:1px solid var(--os-border);border-radius:999px;\n  padding:6px 14px;background:var(--os-accent-soft);color:var(--dsw-alias-label-primary);\n  font:12px/1.4 var(--dsw-font-family);cursor:pointer;\n}\n.ink-chat-form button:disabled{opacity:.5;cursor:default}\n/* 书目选择器：每本书一个会话，切书就切会话。 */\n.ink-book-picker{\n  max-width: 130px; min-width: 0; overflow: hidden;\n  border: 1px solid var(--os-border); border-radius: 6px;\n  padding: 2px 6px; text-overflow: ellipsis;\n  color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base);\n  font: 11px/1.6 var(--dsw-font-family); cursor: pointer;\n}\n.ink-chat-warn{ color: var(--dsw-alias-state-error-primary); font-size: 11px; }\n/* ── 参考小说库 ────────────────────────────────────────────────────────── */\n.ink-brand-actions button[data-on=\"true\"]{\n  color: var(--dsw-alias-label-primary);\n  background: var(--dsw-alias-button-ghost-active-fill);\n}\n.ink-ref-form{\n  display: grid; gap: 6px; padding: 8px 8px 10px;\n  border-bottom: 1px solid var(--os-border); margin-bottom: 6px;\n}\n.ink-ref-form input{\n  width: 100%; box-sizing: border-box; min-height: 26px;\n  border: 1px solid var(--os-border); border-radius: 5px;\n  padding: 3px 7px; color: var(--dsw-alias-label-primary);\n  background: var(--dsw-alias-bg-base); font: 11px/1.5 var(--dsw-font-family);\n}\n.ink-ref-form button{\n  min-height: 26px; border: 1px solid var(--os-border); border-radius: 5px;\n  padding: 3px 8px; cursor: pointer; font: 11px/1.5 var(--dsw-font-family);\n  color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base);\n}\n.ink-ref-form button:disabled{ opacity: .5; cursor: default; }\n.ink-ref-view{ display: flex; flex-direction: column; min-height: 0; flex: 1; }\n.ink-ref-bar{\n  display: flex; align-items: center; gap: 8px; flex: none;\n  padding: 7px 12px; border-bottom: 1px solid var(--os-border);\n  font: 12px/1.5 var(--dsw-font-family); color: var(--os-muted);\n}\n.ink-ref-bar strong{ color: var(--dsw-alias-label-primary); font-weight: 600; }\n.ink-ref-bar button{\n  min-height: 26px; border: 1px solid var(--os-border); border-radius: 6px;\n  padding: 3px 10px; cursor: pointer; font: 11px/1.5 var(--dsw-font-family);\n  color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base);\n}\n.ink-ref-bar button:hover{ background: var(--dsw-alias-bg-layer-1); }\n/* 贯穿顶栏：四个工作台（小说/短剧/互动游戏/视频解说）在这里切换。 */\n.ink-topbar{\n  grid-column: 1 / -1;\n  grid-row: 1;\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  padding: 6px 12px;\n  border-bottom: 1px solid var(--os-border);\n  background: var(--dsw-specific-sidebar-fill);\n}\n/* 小说下面的两个分区：项目 / 素材库 */\n.ink-subtabs{\n  display: flex; gap: 4px; padding: 6px 8px;\n  border-bottom: 1px solid var(--os-border);\n}\n.ink-subtabs button{\n  flex: 1; min-height: 26px;\n  border: 1px solid transparent; border-radius: 6px;\n  padding: 3px 8px; cursor: pointer;\n  color: var(--os-muted); background: transparent;\n  font: 12px/1.5 var(--dsw-font-family);\n}\n.ink-subtabs button:hover{ color: var(--dsw-alias-label-primary); }\n.ink-subtabs button[aria-selected=\"true\"]{\n  color: var(--dsw-alias-label-primary);\n  background: var(--dsw-alias-button-ghost-active-fill);\n  border-color: var(--os-border);\n  font-weight: 500;\n}\n/* 右栏头部：模型 / 技能选择器 */\n.ink-model-picker,\n.ink-skill-picker{\n  max-width: 132px; min-width: 0; overflow: hidden;\n  border: 1px solid var(--os-border); border-radius: 6px;\n  padding: 2px 4px; text-overflow: ellipsis;\n  color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base);\n  font: 11px/1.6 var(--dsw-font-family); cursor: pointer;\n}\n.ink-skill-picker{ max-width: 108px; }\n/* 右栏头部：标题一行，模型/技能换到第二行，避免把书名挤断。 */\n.ink-chat-head{ flex-wrap: wrap; row-gap: 6px; align-content: center; }\n.ink-chat-head > strong{ flex: none; white-space: nowrap; }\n.ink-chat-head > span{ flex: 1 1 60px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n/* 模型组合框：可搜索的模型筛选 */\n.ink-model-combo{ position: relative; flex: none; }\n.ink-model-pop{\n  position: absolute; right: 0; top: calc(100% + 4px); z-index: 40;\n  width: min(330px, 88vw); display: flex; flex-direction: column; gap: 0;\n  border: 1px solid var(--os-border); border-radius: 8px;\n  background: var(--dsw-alias-bg-base);\n  box-shadow: 0 10px 28px rgb(0 0 0 / 45%);\n  overflow: hidden;\n}\n.ink-model-search{\n  flex: none; margin: 8px 8px 6px; min-height: 28px;\n  border: 1px solid var(--os-border); border-radius: 6px; padding: 3px 8px;\n  color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-1, transparent);\n  font: 12px/1.5 var(--dsw-font-family); outline: none;\n}\n.ink-model-search:focus{ border-color: var(--os-accent); }\n.ink-model-list{ flex: 1 1 auto; min-height: 0; max-height: 320px; overflow-y: auto; padding: 0 4px 8px; }\n.ink-model-list button{\n  display: flex; width: 100%; align-items: baseline; justify-content: space-between;\n  gap: 8px; border: 0; border-radius: 6px; padding: 6px 8px; cursor: pointer;\n  color: var(--dsw-alias-label-primary); background: transparent;\n  font: 12px/1.5 var(--dsw-font-family); text-align: left;\n}\n.ink-model-list button:hover{ background: var(--dsw-alias-button-ghost-active-fill); }\n.ink-model-list button[data-on=\"true\"]{ color: var(--os-accent); font-weight: 600; }\n.ink-model-list button > span{ min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.ink-model-list button > small{ flex: none; color: var(--os-muted); font-size: 10px; }\n.ink-model-empty{ padding: 14px 10px; color: var(--os-muted); font-size: 12px; text-align: center; }\n.ink-model-count{\n  flex: none; padding: 5px 10px 7px; border-top: 1px solid var(--os-border);\n  color: var(--os-muted); font-size: 11px;\n}\n/* 技能组合框：与模型一致的可搜索下拉 */\n.ink-skill-combo{ position: relative; flex: none; }\n.ink-skill-pop{ width: min(300px, 86vw); }\n/* 新建书：品牌行下面一条输入 */\n.ink-newbook{\n  display: flex; gap: 6px; padding: 6px 8px;\n  border-bottom: 1px solid var(--os-border);\n}\n.ink-newbook input{\n  flex: 1; min-width: 0; min-height: 26px;\n  border: 1px solid var(--os-border); border-radius: 6px; padding: 3px 8px;\n  color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base);\n  font: 12px/1.5 var(--dsw-font-family); outline: none;\n}\n.ink-newbook input:focus{ border-color: var(--os-accent); }\n.ink-newbook button{\n  flex: none; min-height: 26px; padding: 3px 10px; cursor: pointer;\n  border: 1px solid var(--os-border); border-radius: 6px;\n  color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base);\n  font: 12px/1.5 var(--dsw-font-family);\n}\n.ink-newbook button:disabled{ opacity: .5; cursor: default; }\n/* 素材库计数：说明它是全局的 */\n.ink-ref-count{\n  padding: 6px 10px; color: var(--os-muted); font-size: 11px;\n  border-bottom: 1px solid var(--os-border);\n}\n/* 选文件：顶部先给出当前目录（可换行，永远看得见），下面才是列表 */\n.ink-ref-pick{display:flex;gap:6px;align-items:center}\n.ink-ref-pick input{flex:1;min-width:0}\n.ink-ref-pick button{flex:none;width:auto}\n.ink-ref-dialog{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;padding:24px;background:rgb(0 0 0 / 46%);outline:none}\n.ink-ref-window{display:flex;flex-direction:column;width:min(560px,92vw);max-height:min(520px,82vh);overflow:hidden;border:1px solid var(--os-border);border-radius:10px;background:var(--dsw-alias-bg-base);box-shadow:0 24px 64px rgb(0 0 0 / 55%)}\n.ink-ref-title{display:flex;flex:none;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border-bottom:1px solid var(--os-border)}\n.ink-ref-title strong{font-size:12.5px;font-weight:600;color:var(--dsw-alias-label-primary)}\n.ink-ref-close{width:24px;height:24px;flex:none;border:0;border-radius:5px;color:var(--os-muted);background:transparent;cursor:pointer;font:16px/1 var(--dsw-font-family)}\n.ink-ref-close:hover{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-button-ghost-active-fill)}\n.ink-ref-path{flex:1;min-width:0;height:24px;box-sizing:border-box;border:1px solid var(--os-border);border-radius:5px;padding:1px 8px;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base);font:11px/1.4 var(--os-mono);outline:none}\n.ink-ref-path:focus{border-color:var(--os-accent)}\n.ink-ref-places{display:flex;flex:none;align-items:center;gap:8px;padding:7px 12px;border-bottom:1px solid var(--os-border);background:var(--dsw-alias-bg-layer-1)}\n.ink-ref-places > span{flex:none;color:var(--os-muted);font-size:10.5px}\n.ink-ref-places select{flex:1;min-width:0;min-height:24px;border:1px solid var(--os-border);border-radius:5px;padding:1px 6px;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base);font:11px/1.5 var(--dsw-font-family)}\n.ink-ref-dir{display:flex;flex:none;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--os-border);background:var(--dsw-alias-bg-layer-1)}\n.ink-ref-dir button{flex:none;width:auto;min-height:24px;padding:2px 10px;border:1px solid var(--os-border);border-radius:5px;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base);cursor:pointer;font:11.5px/1.4 var(--dsw-font-family)}\n.ink-ref-dir button:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}\n.ink-ref-dir button:disabled{opacity:.45;cursor:default}\n.ink-ref-dir small{flex:none;color:var(--os-muted);font-size:10.5px}\n.ink-ref-list{flex:1;min-height:200px;overflow:auto;padding:6px}\n.ink-ref-list button{display:flex;width:100%;min-height:28px;align-items:center;justify-content:space-between;gap:10px;border:0;border-radius:5px;padding:4px 9px;color:var(--dsw-alias-label-primary);background:transparent;text-align:left;font:12.5px/1.5 var(--dsw-font-family);cursor:pointer}\n.ink-ref-list button > span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.ink-ref-list button small{flex:none;color:var(--os-muted);font-size:10.5px}\n.ink-ref-list button:hover{background:var(--dsw-alias-button-ghost-active-fill)}\n.ink-ref-list button[data-on=\"true\"]{background:color-mix(in srgb,var(--os-accent) 18%,transparent);font-weight:600}\n.ink-ref-foot{display:flex;flex:none;align-items:center;justify-content:space-between;gap:12px;padding:9px 12px;border-top:1px solid var(--os-border);background:var(--dsw-alias-bg-layer-1)}\n.ink-ref-foot > span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--os-muted);font-size:11px}\n.ink-ref-foot > div{display:flex;flex:none;gap:8px}\n.ink-ref-foot button{min-height:26px;padding:2px 16px;border:1px solid var(--os-border);border-radius:6px;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base);cursor:pointer;font:11.5px/1.5 var(--dsw-font-family)}\n.ink-ref-foot button:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}\n.ink-ref-foot button:disabled{opacity:.45;cursor:default}\n.ink-ref-foot .ink-ref-open{border-color:var(--os-accent);color:var(--dsw-alias-bg-base);background:var(--os-accent)}\n.ink-ref-foot .ink-ref-open:disabled{border-color:var(--os-border);color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base)}\n.ink-ref-browse-empty{padding:10px 8px;color:var(--os-muted);font-size:11px;text-align:center}\n.ink-ctx-toggle{border:1px solid var(--os-border);border-radius:6px;padding:3px 11px;color:var(--os-muted);background:var(--dsw-alias-bg-layer-1);cursor:pointer;font:11px/1.5 var(--dsw-font-family);white-space:nowrap}\n.ink-ctx-toggle:hover{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}\n.ink-ctx-toggle[data-on=\"true\"]{color:var(--os-accent);border-color:var(--os-accent);background:color-mix(in srgb, var(--os-accent) 12%, transparent)}\n.ink-ctx{flex:none;display:flex;flex-direction:column;gap:3px;max-height:40%;overflow:auto;padding:8px 12px;border-bottom:1px solid var(--os-border);background:var(--dsw-alias-bg-layer-1);font:11.5px/1.6 var(--dsw-font-family);color:var(--dsw-alias-label-primary)}\n.ink-ctx-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:3px}\n.ink-ctx-head span{color:var(--os-muted);font-size:10.5px}\n.ink-ctx-line{display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding:1px 0}\n.ink-ctx-line span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.ink-ctx-line small{flex:none;color:var(--os-muted);font-size:10px}\n.ink-ctx-constraints{margin-top:5px;padding-top:5px;border-top:1px dashed var(--os-border);display:flex;flex-direction:column;gap:2px}\n.ink-ctx-constraints > strong{font-size:10.5px;color:var(--os-accent)}\n.ink-brandbar{grid-column:1/-1;grid-row:1;display:flex;align-items:center;gap:10px;padding:0 132px 0 14px;border-bottom:1px solid var(--os-border);background:linear-gradient(90deg,color-mix(in srgb,var(--os-accent) 9%,transparent),transparent 45%)}\n.ink-logo{display:grid;place-items:center;width:22px;height:22px;flex:none;border-radius:7px;background:color-mix(in srgb,var(--os-accent) 18%,transparent);color:var(--os-accent);font-size:12px;line-height:1}\n.ink-brandname{display:flex;align-items:baseline;gap:8px;min-width:0;flex:none}\n.ink-brandname b{font-size:14px;font-weight:600;letter-spacing:.16em;color:var(--dsw-alias-label-primary)}\n.ink-brandname i{font-style:normal;font-size:10.5px;letter-spacing:.05em;color:var(--os-muted)}\n.ink-brandspacer{flex:1;min-width:8px}\n.ink-brandstatus{min-width:0;max-width:52%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:var(--os-muted);padding-left:10px;border-left:1px solid var(--os-border)}\n.ink-review{display:flex;flex-direction:column;gap:9px}\n.ink-review-head{display:flex;align-items:center;gap:8px}\n.ink-review-title{display:flex;align-items:baseline;gap:6px;min-width:0;flex:1}\n.ink-review-title b{font-size:12px;color:var(--dsw-alias-label-primary)}\n.ink-review-title span{font-size:11px;color:var(--os-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.ink-dev{flex:none;padding:1px 7px;border-radius:999px;font-size:10px;border:1px solid var(--os-border);color:var(--os-muted)}\n.ink-dev[data-degree='major']{color:#ff8f8f;border-color:#ff8f8f66;background:#ff8f8f14}\n.ink-dev[data-degree='minor']{color:#ffc46b;border-color:#ffc46b66;background:#ffc46b14}\n.ink-dev[data-degree='none']{color:#6ff0c4;border-color:#6ff0c466;background:#6ff0c414}\n.ink-review-counts{display:flex;align-items:center;gap:6px;font-size:10.5px;color:var(--os-muted)}\n.ink-review-counts span{padding:1px 6px;border-radius:5px;background:color-mix(in srgb,var(--dsw-alias-label-primary) 6%,transparent)}\n.ink-review-counts span[data-sev='high']{color:#ff8f8f;background:#ff8f8f14}\n.ink-review-counts span[data-sev='medium']{color:#ffc46b;background:#ffc46b14}\n.ink-review-counts span[data-sev='low']{color:var(--os-muted)}\n.ink-review-group{display:flex;flex-direction:column;gap:5px}\n.ink-review-gname{display:flex;align-items:center;gap:6px;font-size:10.5px;letter-spacing:.06em;color:var(--os-muted);padding-bottom:3px;border-bottom:1px dashed var(--os-border)}\n.ink-review-gname small{opacity:.7}\n.ink-obs{display:flex;gap:7px;padding:6px 8px;border-radius:6px;background:color-mix(in srgb,var(--dsw-alias-label-primary) 4%,transparent);border-left:2px solid var(--os-border)}\n.ink-obs[data-sev='high']{border-left-color:#ff8f8f}\n.ink-obs[data-sev='medium']{border-left-color:#ffc46b}\n.ink-obs[data-sev='low']{border-left-color:var(--os-border)}\n.ink-obs-sev{flex:none;font-size:9.5px;line-height:16px;width:16px;height:16px;text-align:center;border-radius:4px;background:color-mix(in srgb,var(--dsw-alias-label-primary) 8%,transparent);color:var(--os-muted)}\n.ink-obs[data-sev='high'] .ink-obs-sev{color:#ff8f8f;background:#ff8f8f1a}\n.ink-obs[data-sev='medium'] .ink-obs-sev{color:#ffc46b;background:#ffc46b1a}\n.ink-obs-body{min-width:0;flex:1;display:flex;flex-direction:column;gap:4px}\n.ink-obs-body p{margin:0;font-size:11.5px;line-height:1.6;color:var(--dsw-alias-label-primary)}\n.ink-obs-body blockquote{margin:0;padding:3px 8px;border-left:2px solid var(--os-border);font-size:10.5px;line-height:1.55;color:var(--os-muted);background:color-mix(in srgb,var(--dsw-alias-label-primary) 3%,transparent);border-radius:0 4px 4px 0}\n.ink-review-overall{font-size:11px;line-height:1.6;color:var(--os-muted);padding:6px 8px;border-radius:6px;background:color-mix(in srgb,var(--os-accent) 6%,transparent)}\n.ink-review-dev{font-size:10.5px;color:var(--os-muted)}\n.ink-review-dev summary{cursor:pointer;padding:3px 0;color:var(--os-muted)}\n.ink-dev-item{padding:4px 8px;margin-top:4px;border-radius:5px;line-height:1.55;color:var(--dsw-alias-label-primary);background:color-mix(in srgb,var(--dsw-alias-label-primary) 4%,transparent)}\n.ink-dev-item[data-kind='miss']{border-left:2px solid #ff8f8f}\n.ink-dev-item[data-kind='add']{border-left:2px solid #6fb8ff}\n.ink-danger{color:#ff8f8f}\n.ink-danger:hover{background:#ff8f8f1a}\n.ink-tools{display:flex;align-items:center;gap:8px;flex:none;margin-left:6px;padding-left:10px;border-left:1px solid var(--os-border)}\n.ink-ctx-head button.ink-ctx-close{margin-left:auto;border:0;background:transparent;color:var(--os-muted);cursor:pointer;font-size:14px;line-height:1;padding:0 2px}\n.ink-ctx-actions{display:flex;gap:4px;flex:none}\n.ink-ctx-actions button,.ink-ctx-run{border:1px solid var(--os-border);border-radius:4px;padding:1px 7px;color:var(--dsw-alias-label-primary);background:transparent;cursor:pointer;font:10.5px/1.6 var(--dsw-font-family)}\n.ink-ctx-run{align-self:flex-start;margin-bottom:4px}\n.ink-ctx-actions button:hover,.ink-ctx-run:hover{background:var(--dsw-alias-button-ghost-active-fill)}\n.ink-obs[data-sev=\"high\"] span{color:#f87171}\n.ink-obs[data-sev=\"medium\"] span{color:#fbbf24}\n.ink-obs[data-sev=\"low\"] span{color:var(--os-muted)}\n.ink-diff{margin-top:6px;border-top:1px dashed var(--os-border);padding-top:6px}\n.ink-diff pre{margin:4px 0 0;max-height:260px;overflow:auto;padding:6px 8px;border-radius:4px;background:var(--dsw-alias-markdown-code-block);color:var(--dsw-alias-label-primary);font:10.5px/1.5 var(--os-mono);white-space:pre-wrap}\n.ink-model-scope{display:flex;align-items:center;gap:6px;padding:0 8px 6px}\n.ink-model-scope button{border:1px solid var(--os-border);border-radius:999px;padding:2px 10px;color:var(--os-muted);background:transparent;cursor:pointer;font:11px/1.6 var(--dsw-font-family)}\n.ink-model-scope button[data-on=\"true\"]{color:var(--os-accent);border-color:var(--os-accent);background:color-mix(in srgb, var(--os-accent) 10%, transparent)}\n.ink-model-scope span{margin-left:auto;color:var(--os-muted);font-size:10px}\n.ink-model-row{display:flex;align-items:center;gap:2px;border-radius:6px}\n.ink-model-row:hover{background:var(--dsw-alias-button-ghost-active-fill)}\n.ink-model-row[data-on=\"true\"] .ink-model-pick{color:var(--os-accent);font-weight:600}\n.ink-model-pick{display:flex;flex:1;min-width:0;align-items:baseline;justify-content:space-between;gap:8px;border:0;border-radius:6px;padding:6px 8px;color:inherit;background:transparent;cursor:pointer;font:12px/1.5 var(--dsw-font-family);text-align:left}\n.ink-model-pick > span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.ink-model-pick > small{flex:none;color:var(--os-muted);font-size:10px}\n.ink-model-star{flex:none;width:26px;height:26px;border:0;border-radius:6px;color:var(--os-muted);background:transparent;cursor:pointer;font-size:13px;line-height:1}\n.ink-model-star:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}\n.ink-model-star[data-on=\"true\"]{color:#fbbf24}\n.ink-model-list .ink-model-row{display:flex;width:100%;align-items:center}\n.ink-model-list .ink-model-pick{flex:1 1 auto;width:auto;min-width:0}\n.ink-model-list .ink-model-star{width:26px;height:26px;flex:0 0 auto}\n.ink-more{position:relative;flex:none}\n.ink-more-menu{position:absolute;right:0;top:calc(100% + 4px);z-index:45;display:flex;flex-direction:column;gap:2px;min-width:110px;padding:5px;border:1px solid var(--os-border);border-radius:8px;background:var(--dsw-alias-bg-base);box-shadow:0 10px 28px rgb(0 0 0 / 45%)}\n.ink-more-menu button{border:0;border-radius:5px;padding:5px 9px;color:var(--dsw-alias-label-primary);background:transparent;text-align:left;cursor:pointer;font:12px/1.5 var(--dsw-font-family)}\n.ink-more-menu button:hover{background:var(--dsw-alias-button-ghost-active-fill)}\n.ink-more-menu button[data-on=\"true\"]{color:var(--os-accent)}\n.ink-idea-form{display:flex;gap:6px;margin-bottom:5px}\n.ink-idea-form input{flex:1;min-width:0;min-height:26px;border:1px solid var(--os-border);border-radius:5px;padding:2px 8px;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base);font:11.5px/1.5 var(--dsw-font-family);outline:none}\n.ink-idea-form button{flex:none;border:1px solid var(--os-border);border-radius:5px;padding:2px 9px;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-1);cursor:pointer;font:11.5px/1.5 var(--dsw-font-family)}\n.ink-aux{display:flex;flex-direction:column;gap:4px;padding:0 0 6px;border-bottom:1px dashed var(--os-border);margin-bottom:5px}\n.ink-aux-row{display:flex;align-items:center;gap:8px}\n.ink-aux span{color:var(--os-muted);font-size:10.5px;flex:none;min-width:48px}\n.ink-aux select{flex:1;min-width:0;min-height:24px;border:1px solid var(--os-border);border-radius:5px;padding:1px 6px;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base);font:11px/1.5 var(--dsw-font-family)}\n.ink-more-custom{margin-top:3px;border-top:1px solid var(--os-border)!important;border-radius:0 0 5px 5px!important;color:var(--os-muted)!important}\n.ink-ctx-run[data-on=\"true\"]{color:var(--os-accent);border-color:var(--os-accent)}\n"
+const CSS = "/* Ink for Hermes · 主题变量沿用宿主，编辑后用 scripts/build-css.py 同步。 */\n.ink-host{\n  --os-accent: var(--ui-accent, #6ff0c4);\n  --os-accent-soft: color-mix(in srgb, var(--os-accent) 18%, transparent);\n  --os-border: var(--ui-border, color-mix(in srgb, var(--foreground, #ecebf5) 18%, transparent));\n  --os-muted: var(--ui-muted-foreground, color-mix(in srgb, var(--foreground, #ecebf5) 62%, transparent));\n  --os-mono: ui-monospace, SFMono-Regular, Menlo, monospace;\n  --dsw-alias-bg-base: var(--background, #0b0d12);\n  --dsw-alias-bg-layer-1: color-mix(in srgb, var(--foreground, #ecebf5) 4%, transparent);\n  --dsw-alias-border-l1: color-mix(in srgb, var(--foreground, #ecebf5) 12%, transparent);\n  --dsw-alias-border-l2: var(--os-border);\n  --dsw-alias-button-ghost-active-fill: color-mix(in srgb, var(--foreground, #ecebf5) 12%, transparent);\n  --dsw-alias-interactive-bg-hover: color-mix(in srgb, var(--foreground, #ecebf5) 7%, transparent);\n  --dsw-alias-label-primary: var(--ui-foreground, var(--foreground, #ecebf5));\n  --dsw-alias-label-secondary: var(--os-muted);\n  --dsw-alias-markdown-code-block: color-mix(in srgb, #000 38%, transparent);\n  --dsw-alias-markdown-inline-code: color-mix(in srgb, var(--foreground, #ecebf5) 10%, transparent);\n  --dsw-alias-state-business-primary: var(--os-accent);\n  --dsw-alias-state-error-primary: #f87171;\n  --dsw-alias-state-success-primary: #4ade80;\n  --dsw-alias-state-warn-label: #fbbf24;\n  --dsw-alias-static-white: #ffffff;\n  --dsw-font-family: var(--ui-font-family, system-ui, \"Microsoft YaHei\", sans-serif);\n  --dsw-specific-sidebar-fill: color-mix(in srgb, #000 22%, transparent);\n  --dsw-specific-tip: color-mix(in srgb, var(--foreground, #ecebf5) 5%, transparent);\n\n  display: grid;\n  --ink-tree: min(var(--os-tree-w, 230px), 26%);\n  --ink-chat: min(var(--os-chat-w, 340px), 32%);\n  --ink-left-seam: 7px;\n  --ink-right-seam: 7px;\n  grid-template-columns: var(--ink-tree) var(--ink-left-seam) minmax(0, 1fr) var(--ink-right-seam) var(--ink-chat);\n  grid-template-rows: 42px minmax(0, 1fr);\n  box-sizing: border-box;\n  min-width: 0;\n  min-height: 0;\n  height: 100%;\n  overflow: hidden;\n  color: var(--dsw-alias-label-primary);\n  background: var(--dsw-alias-bg-base);\n  font-family: var(--dsw-font-family);\n  font-size: 13px;\n  container: ink / inline-size;\n}\n.ink-host[data-files=\"closed\"] { --ink-tree: 0px; --ink-left-seam: 0px; }\n.ink-host[data-chat=\"closed\"] { --ink-chat: 0px; --ink-right-seam: 0px; }\n.ink-host[data-compact] { grid-template-columns: 0 0 minmax(0, 1fr) 0 0; }\n.ink-host[data-compact] .ink-chat, .ink-host[data-compact] .ink-tree { grid-column: 3 !important; }\n.ink-host [hidden] { display: none !important; }\n.ink-host :is(button, input, summary, select):focus-visible { outline: 2px solid var(--os-accent); outline-offset: -2px; }\n.ink-host button:disabled { cursor: default; opacity: .5; }\n.ink-host *, .ink-host *::before, .ink-host *::after { box-sizing: border-box; }\n.ink-host > .ink-split-surface { display: contents; }\n.ink-host > .ink-split-surface > .ink-tree { border-right: 0; }\n.ink-host .ink-editor, .ink-host .ink-tree { min-height: 0; min-width: 0; }\n\n/* The seam: a 1px rule centred in a 7px grab zone. */\n.ink-resizer{ position: relative; cursor: col-resize; background: transparent; }\n.ink-resizer::after{\n  content: \"\"; position: absolute; inset: 0 auto 0 3px; width: 1px;\n  background: var(--os-border); transition: background .12s, width .12s, left .12s;\n}\n.ink-resizer:hover::after, .ink-resizer[data-dragging=\"true\"]::after{\n  left: 2px; width: 3px; background: var(--os-accent);\n}\n\n.ink-tree {\n  grid-column: 1;\n  overflow: auto;\n  padding: 14px 10px 24px;\n  border-right: 1px solid var(--os-border);\n  background: var(--dsw-specific-sidebar-fill);\n}\n\n.ink-editor {\n  display: flex;\n  overflow: hidden;\n  flex-direction: column;\n}\n\n.ink-brand,\n.ink-editor header {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 12px;\n}\n\n.ink-brand-cluster > svg { flex: none; color: var(--os-muted); }\n.ink-brand-cluster { flex: 1; }\n.ink-brand { min-height: 28px; gap: 4px; padding: 0 2px 8px 4px; font-size: 13px; font-weight: 500; white-space: nowrap; }\n.ink-brand-cluster { display: flex; min-width: 0; align-items: center; gap: 5px; }\n.ink-brand-cluster strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: inherit; }\n.ink-kind { flex: none; padding: 1px 6px; border-radius: 5px; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-button-ghost-active-fill); font-size: 11px; line-height: 16px; font-weight: 500; }\n\n.ink-brand button,\n.ink-save {\n  border: 1px solid var(--dsw-alias-border-l2);\n  border-radius: 999px;\n  color: var(--dsw-alias-label-secondary);\n  background: var(--dsw-alias-bg-base);\n  padding: 3px 9px;\n  cursor: pointer;\n  font: inherit;\n}\n\n.ink-brand button { display: grid; width: 28px; height: 28px; place-items: center; border: 0; padding: 0; background: transparent; font-size: 16px; }\n.ink-brand button:hover,\n.ink-save:hover:not(:disabled) { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-hover); }\n.ink-brand button:focus-visible,\n.ink-save:focus-visible,\n.ink-editor-tabs button:focus-visible,\n.ink-project-nav button:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: -2px; }\n.ink-save:disabled { opacity: .48; cursor: default; }\n.ink-save[data-dirty] { border-color: var(--dsw-alias-state-business-primary); color: var(--dsw-alias-bg-base); background: var(--dsw-alias-state-business-primary); }\n.ink-save[data-dirty]:hover:not(:disabled) { color: var(--dsw-alias-bg-base); background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 88%, #000); }\n\n.ink-brand-actions { display: flex; flex: none; align-items: center; gap: 2px; }\n\n.ink-editor-tabs button {\n  position: relative;\n  min-height: 24px;\n  flex: 1;\n  border: 0;\n  color: var(--os-muted);\n  background: transparent;\n  border-radius: 5px;\n  cursor: pointer;\n  font: inherit;\n  font-size: 11px;\n}\n\n.ink-editor-tabs button:hover { color: var(--dsw-alias-label-primary); }\n.ink-editor-tabs button[aria-selected=\"true\"] { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); box-shadow: 0 1px 2px rgb(0 0 0 / 8%); font-weight: 500; }\n\n.ink-file-group,\n.ink-file-folder { margin: 0; }\n.ink-file-group > summary,\n.ink-file-folder > summary {\n  display: flex;\n  align-items: center;\n  gap: 5px;\n  min-height: 26px;\n  padding: 0 7px;\n  border-radius: 6px;\n  color: var(--os-muted);\n  cursor: pointer;\n  list-style: none;\n  font-size: 11px;\n  font-weight: 600;\n}\n.ink-file-folder > summary { padding-left: min(calc(7px + var(--ink-indent, 0px)), 49px); }\n.ink-file-group > summary { margin-top: 3px; }\n.ink-file-group > summary::-webkit-details-marker,\n.ink-file-folder > summary::-webkit-details-marker { display: none; }\n.ink-file-group > summary::before,\n.ink-file-folder > summary::before { width: 8px; content: \"›\"; transform: rotate(0); transition: transform .12s ease; }\n.ink-file-group[open] > summary::before,\n.ink-file-folder[open] > summary::before { transform: rotate(90deg); }\n.ink-file-group > summary:hover,\n.ink-file-folder > summary:hover { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-hover); }\n.ink-file-group > summary span,\n.ink-file-folder > summary span { margin-left: auto; color: var(--dsw-alias-label-secondary); font-weight: 400; }\n\n.ink-project-nav button {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 6px;\n  width: 100%;\n  overflow: hidden;\n  padding: 6px 8px 6px min(calc(14px + var(--ink-indent, 0px)), 56px);\n  border: 0;\n  border-radius: 6px;\n  color: inherit;\n  background: transparent;\n  text-align: left;\n  cursor: pointer;\n  font: inherit;\n  font-size: 12px;\n}\n.ink-project-nav button > span { overflow: hidden; min-width: 0; flex: 1; text-overflow: ellipsis; white-space: nowrap; }\n\n.ink-project-nav button:hover { background: var(--dsw-alias-interactive-bg-hover); }\n.ink-project-nav button[aria-current=\"page\"] { font-weight: 500; color: var(--dsw-alias-state-business-primary); background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 8%, transparent); }\n.ink-project-nav button[data-missing] { color: var(--dsw-alias-state-warn-label); }\n.ink-project-nav button[data-agent-target] { box-shadow: inset 2px 0 var(--dsw-alias-state-business-primary); }\n\n.ink-editor > header {\n  min-height: 48px;\n  flex: none;\n  flex-wrap: wrap;\n  padding: 8px 14px;\n  gap: 8px;\n  justify-content: flex-start;\n  border-bottom: 1px solid var(--os-border);\n}\n\n.ink-chapter-nav button:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 1px; }\n.ink-chapter-steps { display: flex; flex: none; align-items: center; gap: 4px; }\n.ink-chapter-step,\n.ink-chapter-nav button { min-height: 24px; border: 1px solid var(--os-border); border-radius: 6px; padding: 2px 8px; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-base); cursor: pointer; font: 11px/1.3 var(--dsw-font-family); white-space: nowrap; }\n.ink-chapter-step:hover:not(:disabled),\n.ink-chapter-nav button:hover:not(:disabled) { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-hover); }\n.ink-chapter-step:disabled,\n.ink-chapter-nav button:disabled { opacity: .45; cursor: default; }\n.ink-chapter-nav { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 16px; border-top: 1px solid var(--os-border); background: var(--dsw-alias-bg-base); color: var(--os-muted); font-size: 11.5px; }\n.ink-chapter-nav span { font-variant-numeric: tabular-nums; }\n.ink-word-count { flex: none; color: var(--os-muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }\n.ink-saved-pill { flex: none; color: var(--dsw-alias-state-success-primary); font-size: 11px; white-space: nowrap; }\n\n.ink-editor-actions { display: flex; flex: none; align-items: center; gap: 8px; }\n.ink-editor-tabs {\n  display: flex;\n  padding: 2px;\n  border: 1px solid var(--os-border);\n  border-radius: 7px;\n  background: var(--dsw-alias-bg-layer-1);\n}\n.ink-editor-tabs button { min-height: 24px; padding: 0 9px; border-radius: 5px; font-size: 11px; }\n.ink-save { min-height: 28px; }\n\n.ink-editor textarea {\n  box-sizing: border-box;\n  width: 100%;\n  min-height: 0;\n  flex: 1;\n  resize: none;\n  border: 0;\n  outline: 0;\n  padding: clamp(20px, 6%, 48px) clamp(22px, 10%, 84px) 48px;\n  color: var(--dsw-alias-label-primary);\n  background: transparent;\n  font: 16px/1.9 ui-serif, \"Songti SC\", \"STSong\", Georgia, serif;\n}\n.ink-editor textarea[data-format=\"prose\"] {\n  padding-inline: max(24px, calc((100% - 42rem) / 2));\n  font-family: \"Source Han Serif SC\", \"Noto Serif CJK SC\", \"Songti SC\", \"STSong\", \"SimSun\", serif;\n  line-height: 2;\n  letter-spacing: .02em;\n  caret-color: var(--os-accent);\n}\n.ink-editor textarea:read-only { color: var(--dsw-alias-label-secondary); }\n.ink-editor textarea[data-format=\"structured\"] {\n  tab-size: 2;\n  font: 13px/1.65 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;\n}\n\n.ink-markdown {\n  box-sizing: border-box;\n  width: 100%;\n  min-height: 0;\n  flex: 1;\n  overflow: auto;\n  padding: clamp(24px, 8%, 56px) clamp(24px, 10%, 92px) 64px;\n  color: var(--dsw-alias-label-primary);\n  font: 16px/1.85 ui-serif, \"Songti SC\", \"STSong\", Georgia, serif;\n  overflow-wrap: anywhere;\n}\n.ink-editor .ink-markdown > :not(.ink-markdown-table):not(pre) { max-width: 42rem; margin-inline: auto; }\n.ink-markdown > :first-child { margin-top: 0; }\n.ink-markdown > :last-child { margin-bottom: 0; }\n.ink-markdown h1,\n.ink-markdown h2,\n.ink-markdown h3,\n.ink-markdown h4,\n.ink-markdown h5,\n.ink-markdown h6 { margin: 1.45em 0 .6em; font-family: var(--dsw-font-family); line-height: 1.35; letter-spacing: -.01em; }\n.ink-markdown h1 { font-size: 1.75em; }\n.ink-markdown h2 { padding-bottom: .35em; border-bottom: 1px solid var(--os-border); font-size: 1.35em; }\n.ink-markdown h3 { font-size: 1.15em; }\n.ink-markdown p { margin: .75em 0; }\n.ink-markdown ul,\n.ink-markdown ol { box-sizing: border-box; margin: .75em 0; padding-left: 1.6em; }\n.ink-markdown li { margin: .28em 0; }\n.ink-markdown .ink-task-item { list-style: none; margin-left: -1.35em; }\n.ink-task-item input { margin: 0 .55em 0 0; accent-color: var(--dsw-alias-state-business-primary); }\n.ink-markdown blockquote { box-sizing: border-box; margin: 1em 0; padding: .1em 1em; border-left: 3px solid var(--dsw-alias-state-business-primary); color: var(--dsw-alias-label-secondary); }\n/* DSH gives inline code its own alias; the block fill is a different surface. */\n.ink-markdown code { padding: .15em .4em; border-radius: 4px; background: var(--dsw-alias-markdown-inline-code); font: .86em/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; }\n.ink-markdown pre { overflow: auto; margin: 1em 0; padding: 14px 16px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-markdown-code-block); }\n.ink-markdown pre code { padding: 0; background: transparent; }\n.ink-markdown a { color: var(--dsw-alias-state-business-primary); text-decoration-thickness: 1px; text-underline-offset: 3px; }\n.ink-markdown del { color: var(--os-muted); }\n.ink-markdown-table { overflow-x: auto; margin: 1em 0; border: 1px solid var(--os-border); border-radius: 10px; }\n.ink-markdown table { width: 100%; border-collapse: collapse; font-family: ui-sans-serif, system-ui, \"PingFang SC\", sans-serif; font-size: 13px; line-height: 1.55; }\n.ink-markdown th,\n.ink-markdown td { min-width: 96px; padding: 9px 12px; border-right: 1px solid var(--os-border); border-bottom: 1px solid var(--os-border); vertical-align: top; }\n.ink-markdown th:last-child,\n.ink-markdown td:last-child { border-right: 0; }\n.ink-markdown tbody tr:last-child td { border-bottom: 0; }\n.ink-markdown th { background: var(--dsw-alias-bg-layer-1); font-weight: 600; }\n.ink-markdown hr { margin: 2em 0; border: 0; border-top: 1px solid var(--os-border); }\n.ink-markdown-image { display: block; max-width: 100%; height: auto; margin: 1em 0; border-radius: 6px; }\n.ink-markdown-empty { margin: auto; color: var(--os-muted); font-size: 13px; }\n\n.ink-stream,\n.ink-conflict,\n.ink-warning {\n  flex: none;\n  padding: 7px 12px;\n  border-bottom: 1px solid var(--os-border);\n  font-size: 11px;\n  line-height: 1.4;\n}\n\n.ink-stream { color: var(--dsw-alias-state-business-primary); background: var(--dsw-alias-button-ghost-active-fill); }\n.ink-stream[data-stage=\"streaming\"] { animation: ink-pulse 1.2s ease-in-out infinite alternate; }\n.ink-conflict { color: var(--dsw-alias-state-warn-label); background: var(--dsw-specific-tip); }\n.ink-conflict > div { display: flex; gap: 6px; margin-top: 6px; }\n.ink-conflict button,\n.ink-empty button {\n  border: 1px solid var(--os-border);\n  border-radius: 6px;\n  color: inherit;\n  background: var(--dsw-alias-bg-base);\n  padding: 3px 8px;\n  cursor: pointer;\n  font: inherit;\n}\n.ink-warning { color: var(--dsw-alias-state-warn-label); background: var(--dsw-specific-tip); }\n\n.ink-empty { margin: auto; max-width: 480px; padding: 30px; color: var(--os-muted); line-height: 1.7; text-align: center; }\n.ink-error { margin: 8px; padding: 8px 10px; border-radius: 8px; color: var(--dsw-alias-state-error-primary); background: var(--dsw-specific-tip); font-size: 12px; }\n\n.ink-error { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }\n.ink-error > button { cursor: pointer; flex: none; border: 1px solid currentcolor; border-radius: 5px; padding: 2px 8px; color: inherit; background: transparent; font: inherit; }\n\n/* ── third column: the conversation ──────────────────────────────────────\n   Upstream's third column is DSH's native chat, so its stylesheet has no\n   rules for one. This block draws it with the same tokens (and the same\n   serif-free UI font) so the three columns read as one surface. */\n.ink-chat{\n  display:flex;flex-direction:column;min-width:0;min-height:0;\n  background:var(--dsw-specific-sidebar-fill);\n}\n.ink-chat-head{\n  display:flex;align-items:center;gap:8px;\n  padding:10px 12px;border-bottom:1px solid var(--os-border);\n  font:12px/1.4 var(--dsw-font-family);color:var(--os-muted);\n}\n.ink-chat-head strong{color:var(--dsw-alias-label-primary);font-weight:600;font-size:12.5px}\n.ink-chat-log{\n  flex:1;min-height:0;overflow:auto;padding:12px;\n  display:flex;flex-direction:column;gap:10px;\n  font:13px/1.7 var(--dsw-font-family);color:var(--dsw-alias-label-primary);\n}\n.ink-chat-msg{white-space:pre-wrap;overflow-wrap:anywhere;border-radius:10px;padding:8px 10px;max-width:100%}\n.ink-chat-msg[data-role=\"user\"]{background:var(--os-accent-soft);align-self:flex-end;max-width:92%}\n.ink-chat-msg[data-role=\"assistant\"]{background:var(--dsw-alias-bg-layer-1)}\n.ink-chat-msg[data-role=\"system\"]{background:transparent;color:var(--os-muted);font-size:12px;padding:2px 4px}\n.ink-chat-hint{\n  margin:auto;text-align:center;color:var(--os-muted);\n  font:13px/1.9 var(--dsw-font-family);padding:0 16px;\n}\n.ink-chat-form{display:flex;gap:8px;padding:10px 12px;border-top:1px solid var(--os-border)}\n.ink-chat-form textarea{\n  min-width:0;flex:1;min-height:60px;max-height:160px;resize:vertical;\n  border:1px solid var(--os-border);border-radius:10px;padding:8px 10px;\n  background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);\n  font:13px/1.6 var(--dsw-font-family);outline:none;\n}\n.ink-chat-form textarea:focus{border-color:var(--os-accent)}\n.ink-chat-form button{\n  align-self:flex-end;border:1px solid var(--os-border);border-radius:999px;\n  padding:6px 14px;background:var(--os-accent-soft);color:var(--dsw-alias-label-primary);\n  font:12px/1.4 var(--dsw-font-family);cursor:pointer;\n}\n.ink-chat-form button:disabled{opacity:.5;cursor:default}\n/* 书目选择器：每本书一个会话，切书就切会话。 */\n.ink-book-picker{\n  flex: 1; width: 100%; min-width: 0; overflow: hidden;\n  border: 1px solid var(--os-border); border-radius: 6px;\n  padding: 2px 6px; text-overflow: ellipsis;\n  color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base);\n  font: 11px/1.6 var(--dsw-font-family); cursor: pointer;\n}\n.ink-chat-warn{ color: var(--dsw-alias-state-error-primary); font-size: 11px; }\n/* ── 参考小说库 ────────────────────────────────────────────────────────── */\n.ink-brand-actions button[data-on=\"true\"]{\n  color: var(--dsw-alias-label-primary);\n  background: var(--dsw-alias-button-ghost-active-fill);\n}\n.ink-ref-form{\n  display: grid; gap: 6px; padding: 8px 8px 10px;\n  border-bottom: 1px solid var(--os-border); margin-bottom: 6px;\n}\n.ink-ref-form input{\n  width: 100%; box-sizing: border-box; min-height: 26px;\n  border: 1px solid var(--os-border); border-radius: 5px;\n  padding: 3px 7px; color: var(--dsw-alias-label-primary);\n  background: var(--dsw-alias-bg-base); font: 11px/1.5 var(--dsw-font-family);\n}\n.ink-ref-form button{\n  min-height: 26px; border: 1px solid var(--os-border); border-radius: 5px;\n  padding: 3px 8px; cursor: pointer; font: 11px/1.5 var(--dsw-font-family);\n  color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base);\n}\n.ink-ref-form button:disabled{ opacity: .5; cursor: default; }\n.ink-ref-view{ display: flex; flex-direction: column; min-height: 0; flex: 1; }\n.ink-ref-bar{\n  display: flex; align-items: center; gap: 8px; flex: none;\n  padding: 7px 12px; border-bottom: 1px solid var(--os-border);\n  font: 12px/1.5 var(--dsw-font-family); color: var(--os-muted);\n}\n.ink-ref-bar strong{ color: var(--dsw-alias-label-primary); font-weight: 600; }\n.ink-ref-bar button{\n  min-height: 26px; border: 1px solid var(--os-border); border-radius: 6px;\n  padding: 3px 10px; cursor: pointer; font: 11px/1.5 var(--dsw-font-family);\n  color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base);\n}\n.ink-ref-bar button:hover{ background: var(--dsw-alias-bg-layer-1); }\n\n/* 小说下面的两个分区：项目 / 素材库 */\n.ink-subtabs{\n  display: flex; gap: 4px; padding: 6px 8px;\n  border-bottom: 1px solid var(--os-border);\n}\n.ink-subtabs button{\n  flex: 1; min-height: 26px;\n  border: 1px solid transparent; border-radius: 6px;\n  padding: 3px 8px; cursor: pointer;\n  color: var(--os-muted); background: transparent;\n  font: 12px/1.5 var(--dsw-font-family);\n}\n.ink-subtabs button:hover{ color: var(--dsw-alias-label-primary); }\n.ink-subtabs button[aria-selected=\"true\"]{\n  color: var(--dsw-alias-label-primary);\n  background: var(--dsw-alias-button-ghost-active-fill);\n  border-color: var(--os-border);\n  font-weight: 500;\n}\n/* 右栏头部：模型 / 技能选择器 */\n.ink-model-picker,\n.ink-skill-picker{\n  max-width: 132px; min-width: 0; overflow: hidden;\n  border: 1px solid var(--os-border); border-radius: 6px;\n  padding: 2px 4px; text-overflow: ellipsis;\n  color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base);\n  font: 11px/1.6 var(--dsw-font-family); cursor: pointer;\n}\n.ink-skill-picker{ max-width: 108px; }\n/* 右栏头部：标题一行，模型/技能换到第二行，避免把书名挤断。 */\n.ink-chat-head{ flex-wrap: wrap; row-gap: 6px; align-content: center; }\n.ink-chat-head > strong{ flex: none; white-space: nowrap; }\n.ink-chat-head > span{ flex: 1 1 60px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n/* 模型组合框：可搜索的模型筛选 */\n.ink-model-combo{ position: relative; flex: none; }\n.ink-model-pop{\n  position: absolute; right: 0; top: calc(100% + 4px); z-index: 40;\n  width: min(330px, 88vw); display: flex; flex-direction: column; gap: 0;\n  border: 1px solid var(--os-border); border-radius: 8px;\n  background: var(--dsw-alias-bg-base);\n  box-shadow: 0 10px 28px rgb(0 0 0 / 45%);\n  overflow: hidden;\n}\n.ink-model-search{\n  flex: none; margin: 8px 8px 6px; min-height: 28px;\n  border: 1px solid var(--os-border); border-radius: 6px; padding: 3px 8px;\n  color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-1, transparent);\n  font: 12px/1.5 var(--dsw-font-family); outline: none;\n}\n.ink-model-search:focus{ border-color: var(--os-accent); }\n.ink-model-list{ flex: 1 1 auto; min-height: 0; max-height: 320px; overflow-y: auto; padding: 0 4px 8px; }\n.ink-model-list button{\n  display: flex; width: 100%; align-items: baseline; justify-content: space-between;\n  gap: 8px; border: 0; border-radius: 6px; padding: 6px 8px; cursor: pointer;\n  color: var(--dsw-alias-label-primary); background: transparent;\n  font: 12px/1.5 var(--dsw-font-family); text-align: left;\n}\n.ink-model-list button:hover{ background: var(--dsw-alias-button-ghost-active-fill); }\n.ink-model-list button[data-on=\"true\"]{ color: var(--os-accent); font-weight: 600; }\n.ink-model-list button > span{ min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.ink-model-list button > small{ flex: none; color: var(--os-muted); font-size: 10px; }\n.ink-model-empty{ padding: 14px 10px; color: var(--os-muted); font-size: 12px; text-align: center; }\n.ink-model-count{\n  flex: none; padding: 5px 10px 7px; border-top: 1px solid var(--os-border);\n  color: var(--os-muted); font-size: 11px;\n}\n/* 技能组合框：与模型一致的可搜索下拉 */\n.ink-skill-combo{ position: relative; flex: none; }\n.ink-skill-pop{ width: min(300px, 86vw); }\n/* 新建书：品牌行下面一条输入 */\n.ink-newbook{\n  display: flex; gap: 6px; padding: 6px 8px;\n  border-bottom: 1px solid var(--os-border);\n}\n.ink-newbook input{\n  flex: 1; min-width: 0; min-height: 26px;\n  border: 1px solid var(--os-border); border-radius: 6px; padding: 3px 8px;\n  color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base);\n  font: 12px/1.5 var(--dsw-font-family); outline: none;\n}\n.ink-newbook input:focus{ border-color: var(--os-accent); }\n.ink-newbook button{\n  flex: none; min-height: 26px; padding: 3px 10px; cursor: pointer;\n  border: 1px solid var(--os-border); border-radius: 6px;\n  color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base);\n  font: 12px/1.5 var(--dsw-font-family);\n}\n.ink-newbook button:disabled{ opacity: .5; cursor: default; }\n/* 素材库计数：说明它是全局的 */\n.ink-ref-count{\n  padding: 6px 10px; color: var(--os-muted); font-size: 11px;\n  border-bottom: 1px solid var(--os-border);\n}\n/* 选文件：顶部先给出当前目录（可换行，永远看得见），下面才是列表 */\n.ink-ref-pick{display:flex;gap:6px;align-items:center}\n.ink-ref-pick input{flex:1;min-width:0}\n.ink-ref-pick button{flex:none;width:auto}\n.ink-ref-dialog{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;padding:24px;background:rgb(0 0 0 / 46%);outline:none}\n.ink-ref-window{display:flex;flex-direction:column;width:min(560px,92vw);max-height:min(520px,82vh);overflow:hidden;border:1px solid var(--os-border);border-radius:10px;background:var(--dsw-alias-bg-base);box-shadow:0 24px 64px rgb(0 0 0 / 55%)}\n.ink-ref-title{display:flex;flex:none;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border-bottom:1px solid var(--os-border)}\n.ink-ref-title strong{font-size:12.5px;font-weight:600;color:var(--dsw-alias-label-primary)}\n.ink-ref-close{width:24px;height:24px;flex:none;border:0;border-radius:5px;color:var(--os-muted);background:transparent;cursor:pointer;font:16px/1 var(--dsw-font-family)}\n.ink-ref-close:hover{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-button-ghost-active-fill)}\n.ink-ref-path{flex:1;min-width:0;height:24px;box-sizing:border-box;border:1px solid var(--os-border);border-radius:5px;padding:1px 8px;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base);font:11px/1.4 var(--os-mono);outline:none}\n.ink-ref-path:focus{border-color:var(--os-accent)}\n.ink-ref-places{display:flex;flex:none;align-items:center;gap:8px;padding:7px 12px;border-bottom:1px solid var(--os-border);background:var(--dsw-alias-bg-layer-1)}\n.ink-ref-places > span{flex:none;color:var(--os-muted);font-size:10.5px}\n.ink-ref-places select{flex:1;min-width:0;min-height:24px;border:1px solid var(--os-border);border-radius:5px;padding:1px 6px;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base);font:11px/1.5 var(--dsw-font-family)}\n.ink-ref-dir{display:flex;flex:none;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--os-border);background:var(--dsw-alias-bg-layer-1)}\n.ink-ref-dir button{flex:none;width:auto;min-height:24px;padding:2px 10px;border:1px solid var(--os-border);border-radius:5px;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base);cursor:pointer;font:11.5px/1.4 var(--dsw-font-family)}\n.ink-ref-dir button:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}\n.ink-ref-dir button:disabled{opacity:.45;cursor:default}\n.ink-ref-dir small{flex:none;color:var(--os-muted);font-size:10.5px}\n.ink-ref-list{flex:1;min-height:200px;overflow:auto;padding:6px}\n.ink-ref-list button{display:flex;width:100%;min-height:28px;align-items:center;justify-content:space-between;gap:10px;border:0;border-radius:5px;padding:4px 9px;color:var(--dsw-alias-label-primary);background:transparent;text-align:left;font:12.5px/1.5 var(--dsw-font-family);cursor:pointer}\n.ink-ref-list button > span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.ink-ref-list button small{flex:none;color:var(--os-muted);font-size:10.5px}\n.ink-ref-list button:hover{background:var(--dsw-alias-button-ghost-active-fill)}\n.ink-ref-list button[data-on=\"true\"]{background:color-mix(in srgb,var(--os-accent) 18%,transparent);font-weight:600}\n.ink-ref-foot{display:flex;flex:none;align-items:center;justify-content:space-between;gap:12px;padding:9px 12px;border-top:1px solid var(--os-border);background:var(--dsw-alias-bg-layer-1)}\n.ink-ref-foot > span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--os-muted);font-size:11px}\n.ink-ref-foot > div{display:flex;flex:none;gap:8px}\n.ink-ref-foot button{min-height:26px;padding:2px 16px;border:1px solid var(--os-border);border-radius:6px;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base);cursor:pointer;font:11.5px/1.5 var(--dsw-font-family)}\n.ink-ref-foot button:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}\n.ink-ref-foot button:disabled{opacity:.45;cursor:default}\n.ink-ref-foot .ink-ref-open{border-color:var(--os-accent);color:var(--dsw-alias-bg-base);background:var(--os-accent)}\n.ink-ref-foot .ink-ref-open:disabled{border-color:var(--os-border);color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base)}\n.ink-ref-browse-empty{padding:10px 8px;color:var(--os-muted);font-size:11px;text-align:center}\n.ink-ctx-toggle{border:1px solid var(--os-border);border-radius:6px;padding:3px 11px;color:var(--os-muted);background:var(--dsw-alias-bg-layer-1);cursor:pointer;font:11px/1.5 var(--dsw-font-family);white-space:nowrap}\n.ink-ctx-toggle:hover{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}\n.ink-ctx-toggle[data-on=\"true\"]{color:var(--os-accent);border-color:var(--os-accent);background:color-mix(in srgb, var(--os-accent) 12%, transparent)}\n.ink-ctx{flex:none;display:flex;flex-direction:column;gap:3px;max-height:40%;overflow:auto;padding:8px 12px;border-bottom:1px solid var(--os-border);background:var(--dsw-alias-bg-layer-1);font:11.5px/1.6 var(--dsw-font-family);color:var(--dsw-alias-label-primary)}\n.ink-ctx-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:3px}\n.ink-ctx-head span{color:var(--os-muted);font-size:10.5px}\n.ink-ctx-line{display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding:1px 0}\n.ink-ctx-line span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.ink-ctx-line small{flex:none;color:var(--os-muted);font-size:10px}\n.ink-ctx-constraints{margin-top:5px;padding-top:5px;border-top:1px dashed var(--os-border);display:flex;flex-direction:column;gap:2px}\n.ink-ctx-constraints > strong{font-size:10.5px;color:var(--os-accent)}\n.ink-brandbar{grid-column:1/-1;grid-row:1;display:flex;align-items:center;gap:10px;padding:0 132px 0 14px;border-bottom:1px solid var(--os-border);background:linear-gradient(90deg,color-mix(in srgb,var(--os-accent) 9%,transparent),transparent 45%)}\n.ink-logo{display:grid;place-items:center;width:22px;height:22px;flex:none;border-radius:7px;background:color-mix(in srgb,var(--os-accent) 18%,transparent);color:var(--os-accent);font-size:12px;line-height:1}\n.ink-brandname{display:flex;align-items:baseline;gap:8px;min-width:0;flex:none}\n.ink-brandname b{font-size:14px;font-weight:600;letter-spacing:.16em;color:var(--dsw-alias-label-primary)}\n.ink-brandname i{font-style:normal;font-size:10.5px;letter-spacing:.05em;color:var(--os-muted)}\n.ink-brandspacer{flex:1;min-width:8px}\n.ink-brandstatus{min-width:0;max-width:52%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:var(--os-muted);padding-left:10px;border-left:1px solid var(--os-border)}\n.ink-review{display:flex;flex-direction:column;gap:9px}\n.ink-review-head{display:flex;align-items:center;gap:8px}\n.ink-review-title{display:flex;align-items:baseline;gap:6px;min-width:0;flex:1}\n.ink-review-title b{font-size:12px;color:var(--dsw-alias-label-primary)}\n.ink-review-title span{font-size:11px;color:var(--os-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.ink-dev{flex:none;padding:1px 7px;border-radius:999px;font-size:10px;border:1px solid var(--os-border);color:var(--os-muted)}\n.ink-dev[data-degree='major']{color:#ff8f8f;border-color:#ff8f8f66;background:#ff8f8f14}\n.ink-dev[data-degree='minor']{color:#ffc46b;border-color:#ffc46b66;background:#ffc46b14}\n.ink-dev[data-degree='none']{color:#6ff0c4;border-color:#6ff0c466;background:#6ff0c414}\n.ink-review-counts{display:flex;align-items:center;gap:6px;font-size:10.5px;color:var(--os-muted)}\n.ink-review-counts span{padding:1px 6px;border-radius:5px;background:color-mix(in srgb,var(--dsw-alias-label-primary) 6%,transparent)}\n.ink-review-counts span[data-sev='high']{color:#ff8f8f;background:#ff8f8f14}\n.ink-review-counts span[data-sev='medium']{color:#ffc46b;background:#ffc46b14}\n.ink-review-counts span[data-sev='low']{color:var(--os-muted)}\n.ink-review-group{display:flex;flex-direction:column;gap:5px}\n.ink-review-gname{display:flex;align-items:center;gap:6px;font-size:10.5px;letter-spacing:.06em;color:var(--os-muted);padding-bottom:3px;border-bottom:1px dashed var(--os-border)}\n.ink-review-gname small{opacity:.7}\n.ink-obs{display:flex;gap:7px;padding:6px 8px;border-radius:6px;background:color-mix(in srgb,var(--dsw-alias-label-primary) 4%,transparent);border-left:2px solid var(--os-border)}\n.ink-obs[data-sev='high']{border-left-color:#ff8f8f}\n.ink-obs[data-sev='medium']{border-left-color:#ffc46b}\n.ink-obs[data-sev='low']{border-left-color:var(--os-border)}\n.ink-obs-sev{flex:none;font-size:9.5px;line-height:16px;width:16px;height:16px;text-align:center;border-radius:4px;background:color-mix(in srgb,var(--dsw-alias-label-primary) 8%,transparent);color:var(--os-muted)}\n.ink-obs[data-sev='high'] .ink-obs-sev{color:#ff8f8f;background:#ff8f8f1a}\n.ink-obs[data-sev='medium'] .ink-obs-sev{color:#ffc46b;background:#ffc46b1a}\n.ink-obs-body{min-width:0;flex:1;display:flex;flex-direction:column;gap:4px}\n.ink-obs-body p{margin:0;font-size:11.5px;line-height:1.6;color:var(--dsw-alias-label-primary)}\n.ink-obs-body blockquote{margin:0;padding:3px 8px;border-left:2px solid var(--os-border);font-size:10.5px;line-height:1.55;color:var(--os-muted);background:color-mix(in srgb,var(--dsw-alias-label-primary) 3%,transparent);border-radius:0 4px 4px 0}\n.ink-review-overall{font-size:11px;line-height:1.6;color:var(--os-muted);padding:6px 8px;border-radius:6px;background:color-mix(in srgb,var(--os-accent) 6%,transparent)}\n.ink-review-dev{font-size:10.5px;color:var(--os-muted)}\n.ink-review-dev summary{cursor:pointer;padding:3px 0;color:var(--os-muted)}\n.ink-dev-item{padding:4px 8px;margin-top:4px;border-radius:5px;line-height:1.55;color:var(--dsw-alias-label-primary);background:color-mix(in srgb,var(--dsw-alias-label-primary) 4%,transparent)}\n.ink-dev-item[data-kind='miss']{border-left:2px solid #ff8f8f}\n.ink-dev-item[data-kind='add']{border-left:2px solid #6fb8ff}\n.ink-danger{color:#ff8f8f}\n.ink-danger:hover{background:#ff8f8f1a}\n.ink-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-left: auto; min-width: 0; }\n.ink-tools > .ink-ctx-toggle, .ink-more > .ink-ctx-toggle { padding: 4px 8px; }\n.ink-host .ink-ctx { font-size: 12px; padding: 10px 14px; }\n.ink-host .ink-ctx-head { align-items: center; }\n.ink-ctx button.ink-ctx-close { display: grid; place-items: center; width: 24px; height: 24px; }\n.ink-board { display: grid; gap: 4px; padding: 8px 0; border-top: 1px solid var(--os-border); overflow-wrap: anywhere; }\n.ink-conflict { padding: 10px 14px; font-size: 12px; max-height: 45%; overflow: auto; }\n.ink-conflict summary { cursor: pointer; margin-top: 6px; }\n.ink-conflict pre { white-space: pre-wrap; word-break: break-word; margin: 8px 0; padding: 8px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); }\n.ink-conflict > div, .ink-ref-bar { flex-wrap: wrap; }\n.ink-conflict button:first-child { border-color: currentColor; }\n.ink-error { overflow-wrap: anywhere; }\n.ink-notice { padding: 8px 14px; background: var(--os-accent-soft); color: var(--dsw-alias-label-primary); font-size: 12px; overflow-wrap: anywhere; }\n.ink-welcome { color: var(--os-muted); font-size: 13px; text-wrap: pretty; }\n.ink-welcome svg { color: var(--os-accent); }\n.ink-welcome h2 { font-size: 18px; margin: 12px 0 5px; font-weight: 600; color: var(--dsw-alias-label-primary); }\n.ink-welcome p { margin: 0 0 18px; }\n.ink-empty.ink-welcome button { padding: 6px 14px; color: var(--os-accent); background: var(--os-accent-soft); border-color: transparent; }\n.ink-new-chapter { margin-top: 8px; }\n.ink-new-chapter > button {\n  display: flex; align-items: center; justify-content: center; gap: 5px; width: 100%;\n  border: 1px dashed var(--os-border); color: var(--dsw-alias-label-primary);\n  border-radius: 7px; background: transparent; font: 12px/1.5 var(--dsw-font-family);\n  padding: 5px; cursor: pointer;\n}\n.ink-new-chapter > button:hover, .ink-new-chapter > button[aria-expanded=\"true\"] {\n  border-color: var(--os-accent); color: var(--os-accent); background: var(--os-accent-soft);\n}\n.ink-new-chapter .ink-newbook { padding-inline: 0; }\n.ink-analysis-notice { padding: 3px 0 7px; color: var(--dsw-alias-state-warn-label); }\n.ink-file-search { width: 100%; border: 1px solid var(--os-border); padding: 6px 9px; margin: 6px 0; color: inherit; background: var(--dsw-alias-bg-layer-1); border-radius: 7px; font: 12px/1.45 var(--dsw-font-family); }\n.ink-ref-item { display: block; width: 100%; border: 0; border-radius: 6px; padding: 5px 10px; cursor: pointer; color: inherit; background: transparent; text-align: left; font: 12px/1.45 var(--dsw-font-family); }\n.ink-ref-item:hover { background: var(--dsw-alias-interactive-bg-hover); }\n.ink-ref-item[data-selected] { color: var(--os-accent); background: var(--os-accent-soft); }\n.ink-project-nav button[aria-current] { box-shadow: inset 2px 0 var(--os-accent); }\n.ink-host .ink-project-nav button { line-height: 1.5; padding-block: 6px; }\n.ink-dirty-dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: currentColor; }\n.ink-project-nav .ink-dirty-dot { color: var(--dsw-alias-state-warn-label); }\n.ink-brandbar .ink-drafts, .ink-pane-toggle {\n  font: 12px/1.4 var(--dsw-font-family);\n  display: inline-flex;\n  flex: none;\n  align-items: center;\n  gap: 5px;\n  padding: 5px 9px;\n  border-radius: 6px;\n  border: 1px solid transparent;\n  color: var(--os-muted);\n  background: transparent;\n  cursor: pointer;\n  white-space: nowrap;\n}\n.ink-brandbar .ink-drafts { color: var(--dsw-alias-state-warn-label); }\n.ink-pane-toggle[aria-pressed=\"true\"] { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-1); border-color: var(--os-border); }\n.ink-brandbar button:hover { background: var(--dsw-alias-interactive-bg-hover); }\n.ink-host .ink-brandbar { gap: 7px; padding-right: clamp(12px, 10%, 132px); }\n.ink-host .ink-brandstatus { text-overflow: ellipsis; white-space: nowrap; }\n\n@container ink (max-width: 700px) {\n  .ink-brandname i { display: none; }\n  .ink-host .ink-brandbar { padding-right: 12px; }\n  .ink-host .ink-editor > header { padding-inline: 8px; gap: 6px; }\n  .ink-chat-head .ink-model-pop { width: min(300px, 80cqw); }\n}\n@container ink (max-width: 470px) {\n  .ink-brandbar .ink-brandstatus, .ink-host .ink-word-count { display: none; }\n  .ink-host .ink-brandbar { padding-inline: 8px; gap: 4px; }\n  .ink-brandbar .ink-drafts, .ink-pane-toggle { padding-inline: 5px; }\n  .ink-host .ink-editor textarea[data-format=\"prose\"], .ink-host .ink-markdown { padding-inline: 16px; }\n  .ink-review-head { flex-wrap: wrap; }\n}\n\n.ink-ctx-head button.ink-ctx-close{margin-left:auto;border:0;background:transparent;color:var(--os-muted);cursor:pointer;font-size:14px;line-height:1;padding:0 2px}\n.ink-ctx-actions{display:flex;gap:4px;flex:none}\n.ink-ctx-actions button,.ink-ctx-run{border:1px solid var(--os-border);border-radius:4px;padding:1px 7px;color:var(--dsw-alias-label-primary);background:transparent;cursor:pointer;font:10.5px/1.6 var(--dsw-font-family)}\n.ink-ctx-run{align-self:flex-start;margin-bottom:4px}\n.ink-ctx-actions button:hover,.ink-ctx-run:hover{background:var(--dsw-alias-button-ghost-active-fill)}\n.ink-obs[data-sev=\"high\"] span{color:#f87171}\n.ink-obs[data-sev=\"medium\"] span{color:#fbbf24}\n.ink-obs[data-sev=\"low\"] span{color:var(--os-muted)}\n.ink-diff{margin-top:6px;border-top:1px dashed var(--os-border);padding-top:6px}\n.ink-diff pre{margin:4px 0 0;max-height:260px;overflow:auto;padding:6px 8px;border-radius:4px;background:var(--dsw-alias-markdown-code-block);color:var(--dsw-alias-label-primary);font:10.5px/1.5 var(--os-mono);white-space:pre-wrap}\n.ink-model-scope{display:flex;align-items:center;gap:6px;padding:0 8px 6px}\n.ink-model-scope button{border:1px solid var(--os-border);border-radius:999px;padding:2px 10px;color:var(--os-muted);background:transparent;cursor:pointer;font:11px/1.6 var(--dsw-font-family)}\n.ink-model-scope button[data-on=\"true\"]{color:var(--os-accent);border-color:var(--os-accent);background:color-mix(in srgb, var(--os-accent) 10%, transparent)}\n.ink-model-scope span{margin-left:auto;color:var(--os-muted);font-size:10px}\n.ink-model-row{display:flex;align-items:center;gap:2px;border-radius:6px}\n.ink-model-row:hover{background:var(--dsw-alias-button-ghost-active-fill)}\n.ink-model-row[data-on=\"true\"] .ink-model-pick{color:var(--os-accent);font-weight:600}\n.ink-model-pick{display:flex;flex:1;min-width:0;align-items:baseline;justify-content:space-between;gap:8px;border:0;border-radius:6px;padding:6px 8px;color:inherit;background:transparent;cursor:pointer;font:12px/1.5 var(--dsw-font-family);text-align:left}\n.ink-model-pick > span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.ink-model-pick > small{flex:none;color:var(--os-muted);font-size:10px}\n.ink-model-star{flex:none;width:26px;height:26px;border:0;border-radius:6px;color:var(--os-muted);background:transparent;cursor:pointer;font-size:13px;line-height:1}\n.ink-model-star:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}\n.ink-model-star[data-on=\"true\"]{color:#fbbf24}\n.ink-model-list .ink-model-row{display:flex;width:100%;align-items:center}\n.ink-model-list .ink-model-pick{flex:1 1 auto;width:auto;min-width:0}\n.ink-model-list .ink-model-star{width:26px;height:26px;flex:0 0 auto}\n.ink-more{position:relative;flex:none}\n.ink-more-menu button.ink-danger{color:var(--dsw-alias-state-error-primary)}\n.ink-more-menu{max-height:min(300px,55vh);overflow:auto}\n.ink-tools .ink-more-menu button{white-space:nowrap}\n.ink-more-menu{position:absolute;right:0;top:calc(100% + 4px);z-index:45;display:flex;flex-direction:column;gap:2px;min-width:110px;padding:5px;border:1px solid var(--os-border);border-radius:8px;background:var(--dsw-alias-bg-base);box-shadow:0 10px 28px rgb(0 0 0 / 45%)}\n.ink-more-menu button{border:0;border-radius:5px;padding:5px 9px;color:var(--dsw-alias-label-primary);background:transparent;text-align:left;cursor:pointer;font:12px/1.5 var(--dsw-font-family)}\n.ink-more-menu button:hover{background:var(--dsw-alias-button-ghost-active-fill)}\n.ink-more-menu button[data-on=\"true\"]{color:var(--os-accent)}\n.ink-idea-form{display:flex;gap:6px;margin-bottom:5px}\n.ink-idea-form input{flex:1;min-width:0;min-height:26px;border:1px solid var(--os-border);border-radius:5px;padding:2px 8px;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base);font:11.5px/1.5 var(--dsw-font-family);outline:none}\n.ink-idea-form button{flex:none;border:1px solid var(--os-border);border-radius:5px;padding:2px 9px;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-1);cursor:pointer;font:11.5px/1.5 var(--dsw-font-family)}\n.ink-aux{display:flex;flex-direction:column;gap:4px;padding:0 0 6px;border-bottom:1px dashed var(--os-border);margin-bottom:5px}\n.ink-aux-row{display:flex;align-items:center;gap:8px}\n.ink-aux span{color:var(--os-muted);font-size:10.5px;flex:none;min-width:48px}\n.ink-aux select{flex:1;min-width:0;min-height:24px;border:1px solid var(--os-border);border-radius:5px;padding:1px 6px;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base);font:11px/1.5 var(--dsw-font-family)}\n.ink-more-custom{margin-top:3px;border-top:1px solid var(--os-border)!important;border-radius:0 0 5px 5px!important;color:var(--os-muted)!important}\n.ink-ctx-run[data-on=\"true\"]{color:var(--os-accent);border-color:var(--os-accent)}\n"
 
 // Upstream WORKBENCH_MODES order and labels.
 const WORKBENCHES = [
@@ -41,28 +29,9 @@ const WORKBENCHES = [
   { id: 'video', label: '视频解说' }
 ]
 
-// Workbenches this port can read today. The other three tabs stay visible (the
-// original has four) and state what is still missing instead of pretending.
-// INK 插件自带的写作技能（右栏「技能」下拉直接用）。
-const OH_SKILLS = [
+// 和 skills/ink/ 下实际注册的技能保持一致。
+const INK_SKILLS = [
   { name: "browser-cdp", label: "browser-cdp · 浏览器 CDP 控制" },
-  { name: "game-build", label: "game-build · 游戏构建执行" },
-  { name: "game-design", label: "game-design · 游戏策划与美术方向" },
-  { name: "game-qa", label: "game-qa · 游戏实机盲玩与运行验收" },
-  { name: "novel-game-analyze", label: "novel-game-analyze · 小说游戏化拆书" },
-  { name: "novel-to-game", label: "novel-to-game · 把任意语言的原始小说、拆文库或写作工程转成忠于原著、可在" },
-  { name: "short-drama", label: "short-drama · 创建或继续短剧、漫剧项目，处理全局配置、制作形态选型、视觉定" },
-  { name: "short-drama-assets", label: "short-drama-assets · 从短剧剧本拆解并维护人物、造型、场景、道具、角" },
-  { name: "short-drama-breakdown", label: "short-drama-breakdown · 拆解对标短剧或漫剧成片，测量集长、镜长、" },
-  { name: "short-drama-develop", label: "short-drama-develop · 漫剧点子、梗概、已拆解的原著材料或多集完整剧" },
-  { name: "short-drama-edit", label: "short-drama-edit · 将已生成的短剧镜头与配音剪成成片，编写剪辑单并完成" },
-  { name: "short-drama-image-prompts", label: "short-drama-image-prompts · 道具设定图、视觉定调测试图、状态" },
-  { name: "short-drama-novel-analyze", label: "short-drama-novel-analyze · 拆解长篇小说、连载网文或多章原著" },
-  { name: "short-drama-produce", label: "short-drama-produce · 在创作者明确确认后，单条或按批调用已配置接口" },
-  { name: "short-drama-review", label: "short-drama-review · 独立审查短剧原著拆解、对标拆解、大纲、剧本、视" },
-  { name: "short-drama-storyboard", label: "short-drama-storyboard · 把短剧剧本和视觉设定拆成切镜有据、调度" },
-  { name: "short-drama-video-prompts", label: "short-drama-video-prompts · 把短剧分镜和首帧写成可直接复制的" },
-  { name: "short-drama-write", label: "short-drama-write · 编写、修订或格式化可拍摄的短剧与漫剧单集" },
   { name: "story", label: "story · 网络小说工具箱主入口" },
   { name: "story-cover", label: "story-cover · 小说封面生成与提示词设计" },
   { name: "story-deslop", label: "story-deslop · 网文去AI味" },
@@ -70,14 +39,12 @@ const OH_SKILLS = [
   { name: "story-long-analyze", label: "story-long-analyze · 长篇网文拆文" },
   { name: "story-long-scan", label: "story-long-scan · 长篇网文扫榜" },
   { name: "story-long-write", label: "story-long-write · 长篇网文规划与写作" },
-  { name: "story-publish", label: "story-publish · 小说发布准备：调用即生成并保存发布资料，缺失字段留空；按" },
+  { name: "story-publish", label: "story-publish · 小说发布准备" },
   { name: "story-review", label: "story-review · 多视角对抗式审查" },
   { name: "story-setup", label: "story-setup · 网文写作工具集基础设施部署与检查" },
   { name: "story-short-analyze", label: "story-short-analyze · 短篇网文拆文" },
   { name: "story-short-scan", label: "story-short-scan · 短篇网文扫榜" },
   { name: "story-short-write", label: "story-short-write · 短篇网文写作" },
-  { name: "video-recap", label: "video-recap · 通用视频剪辑与解说制作技能：用极简原子" },
-  { name: "video-reference", label: "video-reference · 按需拆解优秀成片：本地实测镜头节奏、响度密度并抽帧拼" }
 ]
 
 const BOOK_SESSIONS_KEY = 'ink.book-sessions.v1'
@@ -89,15 +56,32 @@ const SESSION_PROFILE_KEY = 'ink.session.profile'
 const DEFAULT_SESSION_PROFILE = ''
 
 function loadBookSessions() {
-  try { return JSON.parse(localStorage.getItem(BOOK_SESSIONS_KEY) || '{}') } catch (err) { return {} }
+  try {
+    const map = JSON.parse(localStorage.getItem(BOOK_SESSIONS_KEY) || '{}')
+    return map && typeof map === 'object' && !Array.isArray(map) ? map : {}
+  } catch { return {} }
 }
 
 function saveBookSessions(map) {
   try { localStorage.setItem(BOOK_SESSIONS_KEY, JSON.stringify(map)) } catch (err) { /* ignore */ }
 }
 
-/** One Hermes session per (profile, book): created on first use, resumed afterwards. */
+// 窗口内同一本书只发出一个建会话请求，兼容 StrictMode 和快速切走再切回。
+const pendingSessions = new Map()
+
 async function ensureBookSession(book, cwd, profile) {
+  const key = JSON.stringify([profile || '', book, cwd])
+  if (pendingSessions.has(key)) return pendingSessions.get(key)
+  const request = startBookSession(book, cwd, profile)
+  pendingSessions.set(key, request)
+  try {
+    return await request
+  } finally {
+    pendingSessions.delete(key)
+  }
+}
+
+async function startBookSession(book, cwd, profile) {
   const map = loadBookSessions()
   // 会话绑定按「智能体 + 主体」分开存：换智能体不会复用别人的会话。
   const key = (profile ? profile + '|' : '') + book
@@ -108,7 +92,7 @@ async function ensureBookSession(book, cwd, profile) {
       const resumed = await host.request('session.resume', { session_id: record.stored, ...owner })
       const runtime = resumed && resumed.session_id ? resumed.session_id : record.runtime
       map[key] = { runtime, stored: record.stored }
-      saveBookSessions(map)
+      saveBookSessions({ ...loadBookSessions(), [key]: map[key] })
       return map[key]
     } catch (err) { /* stored session gone: fall through and create a new one */ }
   }
@@ -119,8 +103,9 @@ async function ensureBookSession(book, cwd, profile) {
     title: '写作台·' + (book === REFERENCE_SESSION_KEY ? '素材库' : book),
     ...owner
   })
+  if (!created?.session_id) throw new Error('宿主未返回会话 ID')
   map[key] = { runtime: created.session_id, stored: created.stored_session_id }
-  saveBookSessions(map)
+  saveBookSessions({ ...loadBookSessions(), [key]: map[key] })
   return map[key]
 }
 
@@ -165,15 +150,19 @@ async function api(path, init = {}) {
   }
   return await withFallback(async base => {
     const res = await fetch(base + path, { method, ...(body !== undefined ? { body: JSON.stringify(body), headers: { 'content-type': 'application/json' } } : {}) })
-    if (!res.ok) throw new Error((await res.text()) || res.statusText)
+    if (!res.ok) throw Object.assign(new Error((await res.text()) || res.statusText), { status: res.status })
     return res.json()
   })
 }
 
 /** 命名空间兜底：先试上次成功的基址，404/未知插件时换另一个再试一次。 */
 function missingRoute(err) {
-  const text = String((err && (err.message || err)) || '')
-  return /404|not found|unknown|no such plugin/i.test(text)
+  const { status, message } = apiError(err)
+  // 素材、书目等资源也会返回 404，此时不要把同一请求重发给旧插件。
+  if (status && status !== 404 && status !== 400) return false
+  if (/unknown plugin|no such plugin|plugin not found/i.test(message)) return true
+  if (status === 404 && !message) return true
+  return (!status || status === 404) && /^(?:not found|request failed with status code 404)$/i.test(message)
 }
 
 async function withFallback(run) {
@@ -244,10 +233,37 @@ const fmtNum = value => {
   return String(n)
 }
 
+function splitAux(raw) {
+  const cut = raw.indexOf('|')
+  return cut < 0 ? [raw, ''] : [raw.slice(0, cut), raw.slice(cut + 1)]
+}
+
+function modelsFor(providers, id) {
+  const entry = providers.find(item => item.id === id)
+  if (!entry) return []
+  const listed = Array.isArray(entry.models) ? entry.models : []
+  return entry.model && !listed.includes(entry.model) ? [entry.model, ...listed] : listed
+}
+
+function nextAux(providers, { auxProvider, auxModelName }, id) {
+  const entry = id && providers.find(item => item.id === id)
+  if (!entry) return ''
+  const models = modelsFor(providers, id)
+  const keep = id === auxProvider && models.includes(auxModelName) ? auxModelName : ''
+  const model = keep || entry.model || models[0] || ''
+  return model ? id + '|' + model : ''
+}
+
 /** 「第235章 标题」→ 235；取不到返回 0。 */
 function chapterNoOf(title) {
-  const m = /第0*(\d+)章/.exec(title || '')
+  const m = /第\s*0*(\d+)\s*章/.exec(title || '')
   return m ? Number(m[1]) : 0
+}
+
+function analysisFor(rows, chapter, path) {
+  if (!chapter) return rows.at(-1) || null
+  const matches = rows.filter(row => Number(row.chapter) === chapter)
+  return matches.find(row => row.path === path) || matches.find(row => !row.path) || null
 }
 
 /** 章节摘要按 100 章一段，返回 [[段名, 条目], …]。 */
@@ -264,6 +280,9 @@ function chunkChapters(entries) {
     .map(([start, rows]) => [start ? `第 ${start}–${start + 99} 章` : '未编号', rows])
 }
 
+const fileOrder = new Intl.Collator('zh-Hans-CN', { numeric: true })
+const groupOrder = ['大纲', '正文', '设定', '追踪', '素材', '参考']
+
 function groupFiles(files) {
   const groups = new Map()
   for (const file of files) {
@@ -271,13 +290,14 @@ function groupFiles(files) {
     if (!groups.has(dir)) groups.set(dir, [])
     groups.get(dir).push(file)
   }
-  return [...groups.entries()].map(([dir, list]) => [
-    dir,
-    [...list].sort((a, b) => a.path.localeCompare(b.path, 'zh-Hans-CN', { numeric: true }))
-  ])
+  const rank = dir => {
+    const index = groupOrder.indexOf(dir.split('/')[0])
+    return index < 0 ? groupOrder.length : index
+  }
+  return [...groups.entries()].sort(([a], [b]) => rank(a) - rank(b) || fileOrder.compare(a, b))
+    .map(([dir, list]) => [dir, list.sort((a, b) => fileOrder.compare(a.path, b.path))])
 }
 
-/** 正文/*.md in numeric order — the upstream chapter nav walks this list. */
 function humanSize(bytes) {
   const kb = Math.max(1, Math.round((Number(bytes) || 0) / 1024))
   return kb >= 1024 ? (kb / 1024).toFixed(1) + ' MB' : kb + ' KB'
@@ -285,8 +305,8 @@ function humanSize(bytes) {
 
 function chapterNav(files, selected) {
   const chapters = files
-    .filter(file => file.path.startsWith('正文/') && file.path.endsWith('.md'))
-    .sort((a, b) => a.path.localeCompare(b.path, 'zh-Hans-CN', { numeric: true }))
+    .filter(file => /^正文\/.*\.md$/i.test(file.display || file.path) && !/\.草稿-\d+\.md$/i.test(file.path))
+    .sort((a, b) => fileOrder.compare(a.path, b.path))
   const index = chapters.findIndex(file => file.path === selected)
   if (index < 0) return { index: undefined, total: chapters.length }
   return {
@@ -306,12 +326,23 @@ const escapeHtml = text =>
   text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
 function inline(text) {
-  let out = escapeHtml(text)
-  out = out.replace(/`([^`]+)`/g, '<code>$1</code>')
-  out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-  out = out.replace(/(^|[^*])\*([^*]+)\*/g, '$1<em>$2</em>')
-  out = out.replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noreferrer noopener">$1</a>')
-  return out
+  // 每个片段只处理一次，代码和链接内部的 * 与 _ 按字面显示。
+  const pieces = /`([^`]+)`|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|\*\*([^*]+)\*\*|\*([^*]+)\*/g
+  let out = ''
+  let start = 0
+  for (const token of text.matchAll(pieces)) {
+    out += escapeHtml(text.slice(start, token.index))
+    if (token[1]) out += '<code>' + escapeHtml(token[1]) + '</code>'
+    else if (token[2]) out += '<a href="' + escapeHtml(token[3]) + '" target="_blank" rel="noreferrer noopener">' + escapeHtml(token[2]) + '</a>'
+    else if (token[4]) out += '<strong>' + escapeHtml(token[4]) + '</strong>'
+    else out += '<em>' + escapeHtml(token[5]) + '</em>'
+    start = token.index + token[0].length
+  }
+  return out + escapeHtml(text.slice(start))
+}
+
+function tableCells(line) {
+  return line.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map(cell => cell.trim().replace(/\\\|/g, '|'))
 }
 
 function renderMarkdown(source) {
@@ -324,15 +355,35 @@ function renderMarkdown(source) {
       list = null
     }
   }
-  for (const raw of lines) {
-    const line = raw.replace(/\s+$/, '')
-    if (!line.trim()) {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trimEnd()
+    if (!line) {
       closeList()
       continue
     }
-    if (/^\s*```/.test(line)) {
+    const fence = /^\s*(```|~~~)/.exec(line)
+    if (fence) {
       closeList()
+      const start = ++i
+      while (i < lines.length && !lines[i].trimStart().startsWith(fence[1])) i++
+      html.push('<pre><code>' + escapeHtml(lines.slice(start, i).join('\n')) + '</code></pre>')
       continue
+    }
+    if (line.includes('|') && lines[i + 1]?.includes('|')) {
+      const head = tableCells(line)
+      const rule = tableCells(lines[i + 1])
+      if (head.length === rule.length && rule.every(cell => /^:?-{3,}:?$/.test(cell))) {
+        closeList()
+        i++
+        html.push('<div class="ink-markdown-table"><table><thead><tr>',
+          ...head.map(cell => '<th>' + inline(cell) + '</th>'), '</tr></thead><tbody>')
+        while (lines[i + 1]?.includes('|')) {
+          const cells = tableCells(lines[++i])
+          html.push('<tr>', ...head.map((_, j) => '<td>' + inline(cells[j] || '') + '</td>'), '</tr>')
+        }
+        html.push('</tbody></table></div>')
+        continue
+      }
     }
     const heading = /^(#{1,6})\s+(.*)$/.exec(line)
     if (heading) {
@@ -373,17 +424,302 @@ function renderMarkdown(source) {
   return html.join('\n')
 }
 
-/* ── the workbench ────────────────────────────────────────────────────────── */
+function inkIcon(name, size = 15) {
+  const paths = {
+    pen: 'M12 19l7-7 3-10-10 3-7 7 7 7z M2 22l9-9 M13 11a2 2 0 1 1 0-4 2 2 0 0 1 0 4Z M4 15l5 5',
+    book: 'M12 6c-3-2-7-2-10-1v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14',
+    files: 'M3 4h18v16H3z M9 4v16 M5.5 8h1 M5.5 12h1',
+    chat: 'M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 4v-4a2 2 0 0 1-1-2V6a2 2 0 0 1 2-2Z M7 9h10 M7 13h6',
+    add: 'M5 12h14 M12 5v14',
+    refresh: 'M20 5v6h-6 M20 11a8 8 0 1 0-2 7',
+    trash: 'M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7'
+  }
+  return jsx('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none',
+    stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round',
+    'aria-hidden': true, children: jsx('path', { d: paths[name] }) })
+}
+
+// 草稿只驻留在本窗口的内存里，进程结束即释放。
+const manuscriptDrafts = new Map()
+const blankPage = () => ({ path: null, content: '', saved: '', revision: null, stamp: '', readonly: false, conflict: null })
+const draftKey = (workspace, path) => workspace + '/' + path
+const dirtyPage = page => page.content !== page.saved || Boolean(page.conflict)
+
+function diskPage(file) {
+  const text = file.content || ''
+  return { path: file.path, content: text, saved: text, stamp: file.stamp || '',
+    revision: file.revision || null, readonly: Boolean(file.readonly), conflict: null }
+}
+
+function syncPage(page, file) {
+  if (file.unchanged || page.path !== file.path) return page
+  const disk = diskPage(file)
+  if (!dirtyPage(page) || page.content === disk.content) return disk
+  if (page.saved === disk.saved) return { ...disk, content: page.content }
+  return { ...page, stamp: disk.stamp, conflict: disk }
+}
+
+function missingFile(err) {
+  return err?.status === 404 || /文件已移走或删除|文件不存在/.test(errorMessage(err))
+}
+
+function missingPage(page) {
+  // 只有后端明确报告文件消失才标记。断网时不改变草稿或保存状态。
+  if (page.conflict?.missing) return page
+  return { ...page, stamp: '', conflict: { missing: true, revision: '' } }
+}
+
+function fileURL(workspace, path, stamp = '') {
+  return '/file?ws=' + encodeURIComponent(workspace) + '&path=' + encodeURIComponent(path)
+    + (stamp ? '&if_stamp=' + encodeURIComponent(stamp) : '')
+}
+
+// fetch 保留 status，Electron 有时只传回带远程方法名和 HTTP 状态的 message。
+function apiError(err) {
+  const raw = String(err?.message || (typeof err === 'string' ? err : '')).trim()
+    .replace(/^(?:Error:\s*)?Error invoking remote method ['"][^'"]+['"]:\s*/i, '')
+    .replace(/^Error:\s*/i, '')
+  // 允许 “409: …” 和 “HTTP 409 Conflict: …”，保留 “409 章.md” 等普通文件名。
+  const prefix = raw.match(/^HTTP(?:\/[\d.]+)?\s+([45]\d\d)\b\s*:?\s*/i)
+    || raw.match(/^([45]\d\d)(?=\s*[:{]|$|\s+(?:Not Found|Conflict)\b)\s*:?\s*/i)
+  const status = Number(err?.status || err?.statusCode || prefix?.[1]) || 0
+  let detail = err?.detail || (prefix ? raw.slice(prefix[0].length) : raw)
+  if (typeof detail === 'string' && detail.endsWith('}') && detail.includes('{')) {
+    try {
+      const data = JSON.parse(detail.slice(detail.indexOf('{')))
+      detail = data.detail || data.message || detail
+    } catch { /* 普通文本也可能含花括号。 */ }
+  }
+  if (Array.isArray(detail)) detail = detail.map(item => item?.msg).filter(Boolean).join('，')
+  const message = typeof detail === 'string' ? detail.trim() : ''
+  return { status, message, reason: message || (status ? '请求失败（HTTP ' + status + '）' : '请求失败，请重试') }
+}
+
+function errorMessage(err) {
+  return apiError(err).reason
+}
+
+function importFeedback(err) {
+  const { status, message, reason } = apiError(err)
+  // 只有素材导入接口的 409 表示保留了项目副本。旧宿主可能只转发 detail。
+  const conflict = '项目里已有同名但内容不同的素材，已保留原文件'
+  if (status === 409 || (!status && message === conflict)) {
+    const notice = !message || /^(?:Conflict$|\{)/i.test(message) ? conflict : message
+    return { notice, error: null }
+  }
+  return { notice: '', error: '导入失败：' + reason }
+}
+
+function useManuscript(workspace, book, setError, closePanel) {
+  const [page, setPage] = useState(blankPage)
+  const current = useRef(page)
+  const generation = useRef(0)
+  const inFlight = useRef(false)
+  const [saving, setSaving] = useState(false)
+  const [justSaved, setJustSaved] = useState(false)
+  const savedTimer = useRef(null)
+  const publish = useCallback(next => {
+    if (next.path) {
+      const key = draftKey(workspace, next.path)
+      if (dirtyPage(next)) manuscriptDrafts.set(key, next)
+      else manuscriptDrafts.delete(key)
+    }
+    current.current = next
+    setPage(next)
+    setJustSaved(false)
+  }, [workspace])
+
+  useEffect(() => {
+    const warn = event => {
+      if (!manuscriptDrafts.size) return
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => {
+      window.removeEventListener('beforeunload', warn)
+      generation.current++
+      clearTimeout(savedTimer.current)
+    }
+  }, [])
+
+  const reset = useCallback(() => {
+    if (inFlight.current) return false
+    generation.current++
+    publish(blankPage())
+    closePanel()
+    return true
+  }, [publish, closePanel])
+
+  const open = useCallback(async path => {
+    if (inFlight.current || !path) return
+    if (book && !path.startsWith(book + '/')) return
+    const id = ++generation.current
+    if (current.current.path === path) return
+    const key = draftKey(workspace, path)
+    try {
+      const file = await api(fileURL(workspace, path))
+      if (id !== generation.current) return
+      const draft = manuscriptDrafts.get(key)
+      publish(draft ? syncPage(draft, file) : diskPage(file))
+      closePanel()
+      setError(null)
+      try {
+        localStorage.setItem('ink.last.' + workspace + '.' + (book || 'default'), path)
+      } catch { /* 不影响打开文件 */ }
+    } catch (err) {
+      if (id !== generation.current) return
+      const draft = manuscriptDrafts.get(key)
+      if (draft) {
+        publish(missingFile(err) ? missingPage(draft) : draft)
+        closePanel()
+      }
+      setError(draft && missingFile(err) ? null : '打开失败：' + errorMessage(err))
+    }
+  }, [workspace, book, publish, closePanel])
+
+  const edit = useCallback(content => {
+    const before = current.current
+    if (before.readonly || !before.path) return
+    publish(before.conflict && !before.conflict.missing && content === before.conflict.content
+      ? before.conflict : { ...before, content })
+  }, [publish])
+
+  const commit = useCallback(async (mode, name) => {
+    const before = current.current
+    if (!before.path || before.readonly || inFlight.current) return false
+    const restore = mode === 'restore'
+    const copy = mode === 'copy'
+    if (!restore && !dirtyPage(before) && !before.conflict) return false
+    if (before.conflict && mode === 'save') return false
+    if (restore && (dirtyPage(before) || before.conflict)) {
+      setError('请先保存草稿或处理磁盘变更，再恢复历史版本。')
+      return false
+    }
+    if (restore && !window.confirm('恢复这个历史版本？当前正文会先归档。')) return false
+    if (mode === 'overwrite' && !window.confirm(before.conflict?.missing
+      ? '在原路径重新创建文件？如果同名文件已出现，本次保存会取消。' : '用当前草稿替换磁盘上的最新版本？')) return false
+    let path = before.path
+    if (copy) {
+      const suffix = path.match(/\.[^/.]+$/)?.[0] || ''
+      const stamp = new Date().toISOString().replace(/\D/g, '').slice(0, 17)
+      path = path.split('/')[0] + '/草稿/' + basename(suffix ? path.slice(0, -suffix.length) : path) + '-' + stamp + suffix
+    }
+    const expected = copy ? '' : (before.conflict || before).revision
+    const id = ++generation.current
+    inFlight.current = true
+    setSaving(true)
+    try {
+      const result = await api(restore ? '/restore' : '/file', {
+        method: restore ? 'POST' : 'PUT',
+        body: { ws: workspace, path, ...(restore ? { book, name } : { content: before.content }),
+          ...(expected === null ? {} : { expected_revision: expected }) }
+      })
+      if (id !== generation.current) return false
+      if (copy) {
+        setError(null)
+        return path
+      }
+      const latest = current.current
+      const saved = restore ? result.content : before.content
+      if (typeof saved !== 'string') throw new Error('请重启网关以加载新版保存接口。')
+      const changedWhileSaving = latest.content !== before.content
+      publish({ ...latest, content: changedWhileSaving ? latest.content : saved, saved, conflict: null,
+        revision: result.revision || null, stamp: result.stamp || '' })
+      setError(null)
+      if (!changedWhileSaving) {
+        setJustSaved(true)
+        clearTimeout(savedTimer.current)
+        savedTimer.current = setTimeout(() => setJustSaved(false), 2000)
+      }
+      return true
+    } catch (err) {
+      if (id !== generation.current) return false
+      const message = errorMessage(err)
+      if (!copy) {
+        try {
+          const disk = await api(fileURL(workspace, before.path))
+          if (id !== generation.current) return false
+          const next = syncPage(current.current, disk)
+          publish(next)
+          if (next.conflict) return false
+        } catch (readError) {
+          if (id !== generation.current) return false
+          if (missingFile(readError)) {
+            publish(missingPage(current.current))
+            return false
+          }
+        }
+      }
+      setError('保存失败：' + message)
+      return false
+    } finally {
+      inFlight.current = false
+      setSaving(false)
+    }
+  }, [workspace, book, publish, setError])
+
+  const useDisk = useCallback(() => {
+    const disk = current.current.conflict
+    if (!disk || inFlight.current) return
+    if (disk.missing) {
+      if (!window.confirm('原文件已移走。确定放弃窗口中保留的内容？')) return
+      manuscriptDrafts.delete(draftKey(workspace, current.current.path))
+      reset()
+    } else {
+      if (!window.confirm('放弃当前草稿，载入磁盘版本？')) return
+      publish(disk)
+    }
+    setError(null)
+  }, [publish, setError, reset, workspace])
+
+  useEffect(() => {
+    if (!page.path) return
+    let alive = true
+    let reading = false
+    const poll = async () => {
+      if (document.hidden || reading || inFlight.current) return
+      const snapshot = current.current
+      if (snapshot.path !== page.path) return
+      const id = generation.current
+      reading = true
+      try {
+        const file = await api(fileURL(workspace, page.path, snapshot.stamp))
+        if (!alive || id !== generation.current || file.unchanged || inFlight.current) return
+        const latest = current.current
+        if (latest.path !== page.path || latest.revision !== snapshot.revision) return
+        const next = syncPage(latest, file)
+        if (next !== latest) publish(next)
+      } catch (err) {
+        if (alive && id === generation.current && !inFlight.current && missingFile(err)) {
+          const latest = current.current
+          if (!latest.readonly && latest.path === page.path && !latest.conflict?.missing) publish(missingPage(latest))
+        }
+      }
+      finally { reading = false }
+    }
+    const timer = setInterval(poll, 3000)
+    document.addEventListener('visibilitychange', poll)
+    return () => {
+      alive = false
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', poll)
+    }
+  }, [workspace, page.path, publish])
+
+  return { page, dirty: dirtyPage(page), edit, open, reset, commit, saving, justSaved, useDisk }
+}
 
 function Workbench() {
-  const [workbench, setWorkbench] = useState('story')
+  const workbench = 'story'
   const [files, setFiles] = useState([])
-  const [selected, setSelected] = useState(null)
-  const [content, setContent] = useState('')
-  const [saved, setSaved] = useState('')
   const [editorMode, setEditorMode] = useState('source')
   const [filesOpen, setFilesOpen] = useState(true)
-  const [justSaved, setJustSaved] = useState(false)
+  const [chatOpen, setChatOpen] = useState(true)
+  const [query, setQuery] = useState('')
+  const [notice, setNotice] = useState('')
+  const [compact, setCompact] = useState(false)
+  const [drawer, setDrawer] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const [messages, setMessages] = useState([])
@@ -400,6 +736,12 @@ function Workbench() {
   const [refPick, setRefPick] = useState(null)
   const [panel, setPanel] = useState(null)
   const [toolsOpen, setToolsOpen] = useState(false)
+  const panelRequest = useRef(0)
+  const closePanel = useCallback(() => {
+    panelRequest.current++
+    setPanel(null)
+    setToolsOpen(false)
+  }, [])
   const [toolPins, setToolPins] = useState(() => {
     try {
       const raw = JSON.parse(localStorage.getItem('ink.tools.pinned') || 'null')
@@ -416,6 +758,7 @@ function Workbench() {
     })
   }, [])
   const [ideaDraft, setIdeaDraft] = useState('')
+  const [ideaBusy, setIdeaBusy] = useState(false)
   const [auditModel, setAuditModel] = useState(() => {
     try { return localStorage.getItem('ink.audit.model') || '' } catch (err) { return '' }
   })
@@ -449,29 +792,18 @@ function Workbench() {
     try { localStorage.setItem('ink.audit.model', value) } catch (err) { /* ignore */ }
   }, [])
   // 辅助模型分两级：provider + 具体模型。存的仍是 `provider|model`，后端一字不改。
-  const [auxProvider, auxModelName] = useMemo(() => {
-    const raw = auditModel || ''
-    const cut = raw.indexOf('|')
-    return cut < 0 ? [raw, ''] : [raw.slice(0, cut), raw.slice(cut + 1)]
-  }, [auditModel])
-  const auxModelChoices = useMemo(() => {
-    const entry = auxModels.find(item => item.id === auxProvider)
-    if (!entry) return []
-    const listed = Array.isArray(entry.models) ? entry.models : []
-    if (entry.model && !listed.includes(entry.model)) return [entry.model, ...listed]
-    return listed.length ? listed : (entry.model ? [entry.model] : [])
-  }, [auxModels, auxProvider])
+  const [auxProvider, auxModelName] = useMemo(() => splitAux(auditModel), [auditModel])
+  const auxModelChoices = useMemo(() => modelsFor(auxModels, auxProvider), [auxModels, auxProvider])
   const pickAuxProvider = useCallback(id => {
-    if (!id) { pickAuditModel(''); return }
-    const entry = auxModels.find(item => item.id === id)
-    const listed = (entry && Array.isArray(entry.models)) ? entry.models : []
-    const keep = id === auxProvider && listed.includes(auxModelName) ? auxModelName : ''
-    const model = keep || (entry && entry.model) || listed[0] || ''
-    pickAuditModel(model ? id + '|' + model : '')
+    pickAuditModel(nextAux(auxModels, { auxProvider, auxModelName }, id))
   }, [auxModels, auxProvider, auxModelName, pickAuditModel])
   const [books, setBooks] = useState([])
   const [book, setBook] = useState('')
   const [sessionId, setSessionId] = useState('')
+  const [storedSession, setStoredSession] = useState('')
+  const sessionEpoch = useRef(0)
+  const chatDrafts = useRef(new Map())
+  const chatTicker = useRef(null)
   const [sessionProfile, setSessionProfile] = useState(() => {
     try { return localStorage.getItem(SESSION_PROFILE_KEY) || DEFAULT_SESSION_PROFILE } catch (err) { return DEFAULT_SESSION_PROFILE }
   })
@@ -480,7 +812,6 @@ function Workbench() {
   const [modelRoute, setModelRoute] = useState(null)
   const [modelChoices, setModelChoices] = useState([])
   const [modelBusy, setModelBusy] = useState(false)
-  const [skillPick, setSkillPick] = useState('')
   const [modelOpen, setModelOpen] = useState(false)
   const [modelQuery, setModelQuery] = useState('')
   const [modelPins, setModelPins] = useState(() => {
@@ -506,6 +837,9 @@ function Workbench() {
   }, [])
   const [skillOpen, setSkillOpen] = useState(false)
   const [skillQuery, setSkillQuery] = useState('')
+  const [newChapterOpen, setNewChapterOpen] = useState(false)
+  const [chapterTitle, setChapterTitle] = useState('')
+  const [deleting, setDeleting] = useState(false)
   const [newBookOpen, setNewBookOpen] = useState(false)
   const [newBookName, setNewBookName] = useState('')
   const [sessionError, setSessionError] = useState(null)
@@ -520,170 +854,189 @@ function Workbench() {
   })
   const hostRef = useRef(null)
   const dragRef = useRef(null)
-  const savedTimer = useRef(null)
+  const treeRequest = useRef(0)
+  const workspace = WORKSPACE_FOR[workbench]
+  const { page, dirty, open, reset, edit, commit, saving, justSaved, useDisk } =
+    useManuscript(workspace, book, setError, closePanel)
+  const { path: selected, content, readonly, conflict } = page
+  const project = leftView === 'project'
+  const activeTools = useMemo(() => TOOL_ITEMS.filter(item => item.kind !== 'boards' || boardsReady), [boardsReady])
+  const changeBook = useCallback(next => {
+    if (next === book || !reset()) return
+    restoredRef.current = ''
+    setNewChapterOpen(false)
+    setChapterTitle('')
+    setIdeaDraft('')
+    setQuery('')
+    setError(null)
+    setNotice('')
+    setBook(next)
+  }, [book, reset])
 
-  const dirty = content !== saved
-  const textRef = useRef(content)
-  const savedRef = useRef(saved)
-  textRef.current = content
-  savedRef.current = saved
+  useEffect(() => {
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(([entry]) => {
+      setCompact(entry.contentRect.width < 900)
+    })
+    observer.observe(hostRef.current)
+    return () => observer.disconnect()
+  }, [])
 
   // The upstream stylesheet is injected once; the pane then renders exactly the
   // markup it styles.
   useEffect(() => {
-    if (document.getElementById(STYLE_ID)) return
+    const existing = document.getElementById(STYLE_ID)
+    if (existing) {
+      if (existing.textContent !== CSS) existing.textContent = CSS
+      return
+    }
     const style = document.createElement('style')
     style.id = STYLE_ID
     style.textContent = CSS
     document.head.appendChild(style)
   }, [])
 
-  const workspace = WORKSPACE_FOR[workbench]
-
   const reload = useCallback(async () => {
     if (!PORTED.has(workbench)) return
+    const id = ++treeRequest.current
     setBusy(true)
     try {
-      const tree = await api(`/tree?ws=${workspace}`)
-      // AGENTS.md 是插件写给 agent 的说明书，不属于用户文件树
-      const prune = nodes => (nodes || []).filter(node => node.name !== 'AGENTS.md')
-        .map(node => (node.children ? { ...node, children: prune(node.children) } : node))
-      setFiles(flatten(prune(tree.entries)))
+      const tree = await api('/tree?ws=' + workspace)
+      if (id !== treeRequest.current) return
+      const entries = tree.entries || []
       rootRef2.current = tree.root || ''
-      const found = (tree.entries || []).filter(entry => entry.dir).map(entry => entry.name)
+      const found = entries.filter(entry => entry.dir).map(entry => entry.name)
+      // 外部移走整本书后，仍可从未保存列表切回该书并另存草稿。
+      for (const key of manuscriptDrafts.keys()) {
+        if (!key.startsWith(workspace + '/')) continue
+        const owner = key.split('/')[1]
+        if (!found.includes(owner)) found.push(owner)
+      }
+      setFiles(flatten(entries))
       setBooks(found)
-      setBook(current => (current && found.includes(current) ? current : (found[0] || '')))
+      setBook(current => current || found[0] || '')
       setError(null)
     } catch (err) {
-      setError(String(err.message || err))
+      if (id === treeRequest.current) setError(errorMessage(err))
     } finally {
-      setBusy(false)
+      if (id === treeRequest.current) setBusy(false)
     }
   }, [workbench, workspace])
 
   useEffect(() => { void reload() }, [reload])
+  useEffect(() => {
+    if (book && !books.includes(book) && !busy && !saving) changeBook(books[0] || '')
+  }, [book, books, busy, saving, changeBook])
+
   const deleteBook = useCallback(async () => {
-    if (!book) return
-    const ok = window.confirm('删除整本书「' + book + '」？\n目录下所有文件都会被删掉，不能撤销。')
-    if (!ok) return
+    if (!book || busy || saving) return
+    const prefix = draftKey(workspace, book + '/')
+    if ([...manuscriptDrafts.keys()].some(key => key.startsWith(prefix))) {
+      setError('这本书还有未保存的草稿。请先处理标有圆点的文件，再删除书目。')
+      return
+    }
+    if (!window.confirm('删除整本书「' + book + '」？\n所有文件和历史版本都会删除，无法撤销。')) return
     setBusy(true)
+    setDeleting(true)
     try {
       await api('/delete', { method: 'POST', body: { ws: workspace, book } })
       const map = loadBookSessions()
-      delete map[book]
+      for (const key of Object.keys(map)) {
+        if (key === book || key.endsWith('|' + book)) delete map[key]
+      }
       saveBookSessions(map)
-      setBook('')
-      setSelected(null)
-      setContent('')
-      setSaved('')
+      changeBook('')
       await reload()
-      setError(null)
     } catch (err) {
-      setError('删除失败：' + String((err && err.message) || err))
+      setError('删除失败：' + errorMessage(err))
     } finally {
+      setDeleting(false)
       setBusy(false)
     }
-  }, [book, workspace, reload])
+  }, [book, workspace, reload, busy, saving, changeBook])
 
   const deleteFile = useCallback(async path => {
-    if (!workspace || !path) return
-    const name = path.split('/').pop()
-    const ok = window.confirm('删除「' + name + '」？\n会同时删掉它的历史版本，不能撤销。')
-    if (!ok) return
+    if (!path || busy || saving || readonly || dirty) return
+    if (!window.confirm('删除「' + basename(path) + '」及其所有历史版本？此操作无法撤销。')) return
+    setBusy(true)
+    setDeleting(true)
     try {
-      await api('/delete', { method: 'POST', body: { ws: workspace, path } })
-      if (selected === path) {
-        setSelected(null)
-        setContent('')
-        setSaved('')
-      }
+      await api('/delete', { method: 'POST', body: { ws: workspace, path, expected_revision: page.revision } })
+      reset()
       await reload()
-      setError(null)
     } catch (err) {
-      setError('删除失败：' + String((err && err.message) || err))
+      setError('删除失败：' + errorMessage(err))
+    } finally {
+      setDeleting(false)
+      setBusy(false)
     }
-  }, [workspace, selected, reload])
+  }, [workspace, page.revision, busy, saving, readonly, dirty, reload, reset])
 
   const createBook = useCallback(async () => {
     const name = newBookName.trim()
-    if (!name) return
+    if (!name || busy || saving) return
     setBusy(true)
     try {
-      // 写第一笔就会建目录，后端顺带补 AGENTS.md
-      await api('/file', {
-        method: 'PUT',
-        body: { ws: workspace, path: name + '/大纲/总纲.md', content: '# ' + name + ' 总纲\n\n- 一句话主线：\n- 主要矛盾：\n' }
-      })
+      const created = await api('/book', { method: 'POST', body: { ws: workspace, book: name } })
       setNewBookOpen(false)
       setNewBookName('')
-      setSelected(null)
-      setContent('')
-      setSaved('')
+      setLeftView('project')
+      setDrawer('')
+      try { localStorage.setItem('ink.last.' + workspace + '.' + name, created.path) } catch { /* optional */ }
+      changeBook(name)
       await reload()
-      setBook(name)
-      setError(null)
     } catch (err) {
-      setError('新建书失败：' + String(err.message || err))
+      setError('新建书失败：' + errorMessage(err))
     } finally {
       setBusy(false)
     }
-  }, [newBookName, workspace, reload])
+  }, [newBookName, workspace, reload, changeBook, busy, saving])
 
-
-  const open = useCallback(async path => {
+  const createChapter = useCallback(async () => {
+    if (!book || busy || saving) return
+    setBusy(true)
     try {
-      const file = await api(`/file?ws=${workspace}&path=${encodeURIComponent(path)}`)
-      setSelected(file.path)
-      setContent(file.content || '')
-      setSaved(file.content || '')
-      try {
-        localStorage.setItem('ink.last.' + workspace + '.' + (book || 'default'), file.path)
-      } catch (err) { /* ignore */ }
+      const result = await api('/chapter', { method: 'POST', body: { ws: workspace, book, title: chapterTitle.trim() } })
+      setChapterTitle('')
+      setNewChapterOpen(false)
+      setQuery('')
+      setDrawer('')
+      setEditorMode('source')
+      await open(result.path)
+      await reload()
     } catch (err) {
-      setError(String(err.message || err))
+      setError('新建章节失败：' + errorMessage(err))
+    } finally {
+      setBusy(false)
     }
-  }, [workspace, book])
+  }, [workspace, book, chapterTitle, busy, saving, open, reload])
 
-  // 重开写作台时回到上次读的那一篇（按 工作区 + 书 记），省得每次重新点。
   const restoredRef = useRef('')
   useEffect(() => {
-    if (selected !== null || files.length === 0) return
-    const key = 'ink.last.' + workspace + '.' + (book || 'default')
+    if (selected !== null || !book || busy || !books.includes(book)) return
+    const key = 'ink.last.' + workspace + '.' + book
     if (restoredRef.current === key) return
     restoredRef.current = key
     let last = ''
-    try { last = localStorage.getItem(key) || '' } catch (err) { last = '' }
-    const hit = last && files.find(file => file.path === last)
-    if (hit) void open(hit.path)
-  }, [files, selected, workspace, book, open])
+    try { last = localStorage.getItem(key) || '' } catch { /* optional */ }
+    if (last && (files.some(file => file.path === last) || manuscriptDrafts.has(draftKey(workspace, last)))) void open(last)
+  }, [files, selected, workspace, book, books, open, busy])
 
-  const save = useCallback(async () => {
-    if (!selected) return
-    setBusy(true)
-    try {
-      await api('/file', { method: 'PUT', body: { ws: workspace, path: selected, content } })
-      setSaved(content)
-      setJustSaved(true)
-      clearTimeout(savedTimer.current)
-      savedTimer.current = setTimeout(() => setJustSaved(false), 2000)
+  const saveCopy = useCallback(async () => {
+    const path = await commit('copy')
+    if (path) {
+      setNotice('草稿副本已保存到 ' + path)
       void reload()
-    } catch (err) {
-      setError(String(err.message || err))
-    } finally {
-      setBusy(false)
     }
-  }, [selected, workspace, content, reload])
+  }, [commit, reload])
 
   const onKeyDown = useCallback(event => {
-    if ((event.ctrlKey || event.metaKey) && event.key === 's') {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
       event.preventDefault()
-      void save()
+      if (!busy && !saving && dirty && !conflict) void commit('save')
     }
-  }, [save])
+  }, [commit, busy, saving, dirty, conflict])
 
-
-  // Drag a seam: the two side columns are independent, the editor keeps the
-  // remainder. Widths survive a reload (localStorage) like the pane splitter.
   const startDrag = useCallback(which => event => {
     event.preventDefault()
     const host = hostRef.current
@@ -722,7 +1075,7 @@ function Workbench() {
       }
       setReference(data)
     } catch (err) {
-      setError('参考库读取失败：' + String(err.message || err))
+      setError('参考库读取失败：' + errorMessage(err))
     } finally {
       setRefBusy(false)
     }
@@ -732,14 +1085,18 @@ function Workbench() {
     if (leftView === 'reference') void loadReference()
   }, [leftView, loadReference])
 
+  const refRequest = useRef(0)
   const openReference = useCallback(async (bookName, path) => {
+    const id = ++refRequest.current
     try {
       const entry = await api('/reference/file?book=' + encodeURIComponent(bookName) + '&path=' + encodeURIComponent(path))
+      if (id !== refRequest.current) return
       setRefEntry({ book: bookName, path, content: entry.content || '' })
+      if (compact) setDrawer('')
     } catch (err) {
-      setError('参考条目读取失败：' + String(err.message || err))
+      if (id === refRequest.current) setError('参考条目读取失败：' + errorMessage(err))
     }
-  }, [])
+  }, [compact])
 
   const attachReference = useCallback(() => {
     if (!refEntry) return
@@ -747,23 +1104,35 @@ function Workbench() {
     const ref = refEntry.book + '/' + refEntry.path
     const block = '\n\n【参考素材】' + ref +
       '\n（要原文时用 ink_workspace 工具 read，workspace="reference"，path="' + ref + '"，不要凭空引用）\n'
-    setDraft(current => current + block)
+    if (book) {
+      const key = sessionProfile + '|' + book
+      chatDrafts.current.set(key, (chatDrafts.current.get(key) || '') + block)
+      setLeftView('project')
+    } else {
+      setDraft(current => current + block)
+    }
+    setChatOpen(true)
+    setDrawer(compact ? 'chat' : '')
     setRefEntry(null)
-  }, [refEntry])
+  }, [refEntry, sessionProfile, book, compact])
 
   const importReference = useCallback(async () => {
-    if (!refEntry) return
-    const targetBook = book || refEntry.book
+    if (!refEntry || !book) return
+    const targetBook = book
     setRefBusy(true)
+    setNotice('')
     try {
-      await api('/reference/import', {
+      const imported = await api('/reference/import', {
         method: 'POST',
         body: { book: refEntry.book, path: refEntry.path, workspace, target_book: targetBook }
       })
+      setNotice((imported.changed ? '已导入 ' : '项目中已有相同素材 ') + imported.path)
       setError(null)
       void reload()
     } catch (err) {
-      setError('导入失败：' + String(err.message || err))
+      const feedback = importFeedback(err)
+      setNotice(feedback.notice)
+      setError(feedback.error)
     } finally {
       setRefBusy(false)
     }
@@ -772,29 +1141,53 @@ function Workbench() {
   // Each book owns one Hermes session: resume it, then show its history.
   // 素材库是全局的，用自己那条会话（标题「写作台·素材库」），不依附任何一本书。
   const sessionOwner = leftView === 'reference' ? REFERENCE_SESSION_KEY : book
+  const sessionKey = sessionProfile + '|' + sessionOwner
+  const modelKey = 'ink.model.' + (sessionProfile ? sessionProfile + '|' : '') + sessionOwner
   useEffect(() => {
-    if (!sessionOwner) return
-    let alive = true
+    setDraft(chatDrafts.current.get(sessionKey) || '')
+  }, [sessionKey])
+  const editChat = useCallback(text => {
+    chatDrafts.current.set(sessionKey, text)
+    setDraft(text)
+  }, [sessionKey])
+
+  useEffect(() => {
+    const id = ++sessionEpoch.current
     setSessionError(null)
     setSessionId('')
+    setStoredSession('')
     setMessages([])
-    ;(async () => {
+    setSending(false)
+    setWaited(0)
+    setStreamText('')
+    setModelBusy(false)
+    if (!sessionOwner) return
+    void (async () => {
       try {
         const root = rootRef2.current
         const isReference = sessionOwner === REFERENCE_SESSION_KEY
-        const cwd = root && !isReference ? root + '/' + book : (root || undefined)
+        const cwd = root && !isReference ? root + '/' + sessionOwner : (root || undefined)
         const record = await ensureBookSession(sessionOwner, cwd, sessionProfile)
-        if (!alive) return
+        if (id !== sessionEpoch.current) return
+        try {
+          const history = await readBookHistory(record.runtime)
+          if (id !== sessionEpoch.current) return
+          setMessages(history)
+        } catch (err) {
+          if (id !== sessionEpoch.current) return
+          setSessionError('历史记录暂不可用：' + errorMessage(err))
+        }
         setSessionId(record.runtime)
-        const history = await readBookHistory(record.runtime)
-        if (!alive) return
-        setMessages(history)
+        setStoredSession(record.stored || record.runtime)
       } catch (err) {
-        if (alive) setSessionError('会话建立失败：' + String(err.message || err))
+        if (id === sessionEpoch.current) setSessionError('会话建立失败：' + errorMessage(err))
       }
     })()
-    return () => { alive = false }
-  }, [sessionOwner, book, sessionProfile])
+    return () => {
+      sessionEpoch.current++
+      clearInterval(chatTicker.current)
+    }
+  }, [sessionOwner, sessionProfile])
 
   // 智能体（profile）列表：写作台会话建在谁名下，由右栏「智能体」下拉决定。
   useEffect(() => {
@@ -825,7 +1218,8 @@ function Workbench() {
     return rows
   }, [profiles, sessionProfile])
 
-  // 模型与技能：右栏是这个书的真实 Hermes 会话，所以 /model 是会话级切换。
+  // 每个会话有自己的模型选择，模型列表只加载一次。
+  const [defaultRoute, setDefaultRoute] = useState(null)
   useEffect(() => {
     let alive = true
     ;(async () => {
@@ -834,8 +1228,10 @@ function Workbench() {
         if (!alive) return
         const flat = []
         for (const provider of options.providers || []) {
-          for (const model of provider.models || []) {
-            flat.push({ provider: provider.slug, providerName: provider.name || provider.slug, model })
+          for (const entry of provider.models || []) {
+            const model = typeof entry === 'string' ? entry : entry?.id || entry?.name
+            if (typeof model !== 'string' || !model) continue
+            flat.push({ provider: provider.slug || '', providerName: provider.name || provider.slug || '', model })
           }
         }
         setModelChoices(flat)
@@ -846,33 +1242,35 @@ function Workbench() {
         const route = info && (info.route || info.model || {})
         const provider = info.provider || (route && route.provider) || ''
         const model = typeof route === 'string' ? route : (route.model || info.model_name || '')
-        if (model) {
-          let saved = null
-          try { saved = JSON.parse(localStorage.getItem('ink.model.' + (book || 'default')) || 'null') } catch (err) { saved = null }
-          setModelRoute(saved && saved.model ? saved : { provider, model })
-        }
-      } catch (err) { /* ignore */ }
+        if (model) setDefaultRoute({ provider, model })
+      } catch { /* 模型不可用时仍可写作 */ }
     })()
     return () => { alive = false }
   }, [])
 
+  useEffect(() => {
+    let saved
+    try { saved = JSON.parse(localStorage.getItem(modelKey) || 'null') } catch { /* optional */ }
+    setModelRoute(saved?.model ? saved : defaultRoute)
+  }, [modelKey, defaultRoute])
+
   const switchModel = useCallback(async (provider, model) => {
-    if (!model) return
+    if (!model || !sessionId) return
+    const id = sessionEpoch.current
     setModelBusy(true)
     try {
-      if (sessionId) {
-        const command = '/model ' + model + (provider ? ' --provider ' + provider : '')
-        await host.request('slash.exec', { session_id: sessionId, command })
-      }
+      const command = '/model ' + model + (provider ? ' --provider ' + provider : '')
+      await host.request('slash.exec', { session_id: sessionId, command })
+      try { localStorage.setItem(modelKey, JSON.stringify({ provider, model })) } catch { /* optional */ }
+      if (id !== sessionEpoch.current) return
       setModelRoute({ provider, model })
-      try { localStorage.setItem('ink.model.' + (book || 'default'), JSON.stringify({ provider, model })) } catch (err) { /* ignore */ }
       setError(null)
     } catch (err) {
-      setError('切换模型失败：' + String(err.message || err))
+      if (id === sessionEpoch.current) setError('切换模型失败：' + errorMessage(err))
     } finally {
-      setModelBusy(false)
+      if (id === sessionEpoch.current) setModelBusy(false)
     }
-  }, [sessionId])
+  }, [sessionId, modelKey])
 
   useEffect(() => {
     if (!modelOpen) return
@@ -896,18 +1294,18 @@ function Workbench() {
 
   const pickSkill = useCallback(name => {
     if (!name) return
-    setSkillPick('')
-    setDraft(current => (current ? `/${name} ` + current : `/${name} `))
-  }, [])
+    editChat('请先使用 skill_view 加载 ink:' + name + '，再按技能流程处理以下需求。\n' + draft)
+  }, [draft, editChat])
 
   // Live text: the gateway streams deltas for this session; show them while the
   // durable history catches up (the poll below still lands the final answer).
   useEffect(() => {
     if (!sessionId) return
+    if (typeof host.onEvent !== 'function') return
     const dispose = host.onEvent('*', event => {
       if (!event || typeof event !== 'object') return
       const sid = event.session_id || event.sessionId || (event.payload && event.payload.session_id)
-      if (sid && sid !== sessionId) return
+      if (sid !== sessionId && sid !== storedSession) return
       if (event.type === 'message.start') setStreamText('')
       if (event.type === 'message.delta') {
         const text = (event.payload && event.payload.text) || ''
@@ -915,10 +1313,9 @@ function Workbench() {
       }
     })
     return () => { try { dispose() } catch (err) { /* already gone */ } }
-  }, [sessionId])
+  }, [sessionId, storedSession])
 
-  // Third column: the conversation. It goes through the plugin backend, so the
-  // page never touches the gateway key; the open file rides along as context.
+  // 右侧对话直接使用宿主会话。切书后丢弃旧会话迟到的回复和计时事件。
   const send = useCallback(async override => {
     const prompt = (typeof override === 'string' ? override : draft).trim()
     if (!prompt || sending) return
@@ -930,45 +1327,56 @@ function Workbench() {
       }])
       return
     }
-    setDraft('')
+    const epoch = sessionEpoch.current
+    const active = () => epoch === sessionEpoch.current
+    const typed = typeof override !== 'string'
+    if (typed) editChat('')
     setStreamText('')
     setMessages(current => [...current, { role: 'user', text: prompt }])
     setSending(true)
     setWaited(0)
     const startedAt = Date.now()
-    const ticker = setInterval(() => setWaited(Math.round((Date.now() - startedAt) / 1000)), 1000)
+    const ticker = setInterval(() => { if (active()) setWaited(Math.round((Date.now() - startedAt) / 1000)) }, 1000)
+    chatTicker.current = ticker
+    let submitted = false
     try {
       await host.request('prompt.submit', {
         session_id: sessionId,
-        submission_id: 'ohs-' + Date.now(),
+        submission_id: 'ink-' + Date.now(),
         text: prompt
       })
-      // The gateway streams deltas to the transcript; the book column reads the
-      // durable history, so poll until the assistant answer lands.
-      const before = messages.length
-      let answered = false
-      for (let attempt = 0; attempt < 90; attempt += 1) {
+      submitted = true
+      const before = messages.filter(row => row.role === 'assistant').length
+      for (let attempt = 0; active() && attempt < 90; attempt++) {
         await new Promise(resolve => setTimeout(resolve, 2000))
+        if (!active()) return
         const history = await readBookHistory(sessionId)
-        const hasAnswer = history.length > before && history[history.length - 1].role === 'assistant'
-        setMessages(history)
-        if (hasAnswer) { answered = true; break }
+        if (!active()) return
+        const answers = history.filter(row => row.role === 'assistant')
+        if (answers.length > before && history.at(-1)?.role === 'assistant') {
+          setMessages(history)
+          if (sessionOwner === REFERENCE_SESSION_KEY) void loadReference()
+          else void reload()
+          return
+        }
       }
-      if (!answered) {
-        setMessages(current => [...current, {
-          role: 'system',
-          text: '等了 3 分钟还没拿到回复。任务可能仍在后台跑（工具多时会这样），过一会儿点一下书目录的 ↻ 刷新，或直接问一句「刚才那件事做完了吗」。'
-        }])
-      }
+      if (active()) setMessages(current => [...current, {
+        role: 'system', text: '3 分钟内没有收到完整回复。任务可能仍在执行，请稍后切回本书查看历史。'
+      }])
     } catch (err) {
-      setMessages(current => [...current, { role: 'system', text: '发送失败：' + String(err.message || err) }])
+      if (!active()) return
+      if (!submitted && typed && !chatDrafts.current.get(sessionKey)) editChat(prompt)
+      const prefix = submitted ? '已提交，读取回复失败：' : '发送失败：'
+      setMessages(current => [...current, { role: 'system', text: prefix + errorMessage(err) }])
     } finally {
       clearInterval(ticker)
-      setSending(false)
-      setWaited(0)
-      setStreamText('')
+      if (active()) {
+        setSending(false)
+        setWaited(0)
+        setStreamText('')
+      }
     }
-  }, [draft, sending, sessionId, messages.length])
+  }, [draft, sending, sessionId, messages, sessionOwner, sessionKey, editChat, reload, loadReference])
 
   const openBrowse = useCallback(async target => {
     setRefPick(null)
@@ -977,7 +1385,7 @@ function Workbench() {
       const data = await api('/browse?path=' + encodeURIComponent(target || ''))
       setRefBrowse({ ...data, loading: false, error: null })
     } catch (err) {
-      setRefBrowse(current => ({ ...(current || {}), loading: false, error: String(err.message || err) }))
+      setRefBrowse(current => ({ ...(current || {}), loading: false, error: errorMessage(err) }))
     }
   }, [])
 
@@ -989,133 +1397,125 @@ function Workbench() {
     setRefBrowse(null)
   }, [])
 
-  const chapterNo = useCallback(value => {
-    const match = /第0*(\d+)章/.exec(value || '')
-    return match ? Number(match[1]) : 0
-  }, [])
+  const chapter = selected?.startsWith(book + '/正文/') ? chapterNoOf(basename(selected)) : 0
+  const currentFile = selected?.slice(book.length + 1)
+  const analysisNotice = entry => {
+    if (!entry || !chapter) return null
+    const stale = dirty || (entry.revision && page.revision && entry.revision !== page.revision)
+    if (!stale && entry.revision) return null
+    return jsx('div', { role: 'status', className: 'ink-analysis-notice',
+      children: stale ? '正文已修改，以下为旧稿的分析。保存后可重新分析。' : '这是旧版记录，无法核对正文版本。' })
+  }
+  const bookQuery = '?ws=' + workspace + '&book=' + encodeURIComponent(book)
+  const fileQuery = bookQuery + '&path=' + encodeURIComponent(selected || '')
 
   const openPanel = useCallback(async kind => {
-    if (panel && panel.kind === kind) {
-      setPanel(null)
+    if (panel?.kind === kind) { closePanel(); return }
+    const request = ++panelRequest.current
+    if (kind === 'tools') { setPanel({ kind }); return }
+    if (!book) { setError('请先选择一本书。'); return }
+    if (kind === 'usage' && !storedSession) {
+      setPanel({ kind, error: '这本书还没有会话，先发一句话再来看用量' })
       return
     }
-    if (kind === 'tools') {
-      setPanel({ kind })
-      return
-    }
-    setPanel({ kind, loading: true })
-    const base = '?ws=' + workspace + '&book=' + encodeURIComponent(book)
-    try {
-      let data
-      if (kind === 'hist') {
-        data = await api('/versions' + base + '&path=' + encodeURIComponent(selected || ''))
-      } else if (kind === 'review' || kind === 'pacing') {
-        data = await api('/review' + base)
-      } else if (kind === 'usage') {
-        if (!sessionId) {
-          setPanel({ kind, error: '这本书还没有会话，先发一句话再来看用量' })
-          return
-        }
-        data = await api('/usage?session=' + encodeURIComponent(sessionId))
-      } else if (kind === 'volume') {
-        data = await api('/volume' + base)
-      } else if (kind === 'ideas') {
-        data = await api('/ideas' + base + '&chapter=' + chapterNo(selected))
-      } else if (kind === 'style') {
-        data = await api('/style' + base)
-      } else if (kind === 'boards') {
-        data = await api('/boards' + base)
-      } else {
-        data = await api('/context' + base + '&path=' + encodeURIComponent(selected || ''))
-      }
-      setPanel({ kind, data })
-    } catch (err) {
-      setPanel({ kind, error: String(err.message || err) })
-    }
-  }, [panel, workspace, book, selected, sessionId, chapterNo])
-
-  const runAudit = useCallback(async kind => {
-    const chapter = chapterNo(selected)
-    if (!chapter) {
-      setPanel({ kind, error: '先打开一章正文（文件名里有「第NNN章」）' })
-      return
+    const urls = {
+      hist: '/versions' + fileQuery,
+      review: '/review' + bookQuery,
+      pacing: '/review' + bookQuery,
+      usage: '/usage?session=' + encodeURIComponent(storedSession),
+      volume: '/volume' + bookQuery,
+      ideas: '/ideas' + bookQuery + '&chapter=' + chapter,
+      style: '/style' + bookQuery,
+      boards: '/boards' + bookQuery,
+      ctx: '/context' + fileQuery
     }
     setPanel({ kind, loading: true })
     try {
-      const body = { ws: workspace, book, chapter, model: auditModel }
-      const data = kind === 'pacing' ? await api('/pacing', { method: 'POST', body }) : await api('/review', { method: 'POST', body })
-      setPanel({ kind, data, chapter })
+      const data = await api(urls[kind])
+      if (request === panelRequest.current) setPanel({ kind, data })
     } catch (err) {
-      setPanel({ kind, error: String(err.message || err) })
+      if (request === panelRequest.current) setPanel({ kind, error: errorMessage(err) })
     }
-  }, [chapterNo, selected, workspace, book, auditModel])
+  }, [panel, book, bookQuery, fileQuery, chapter, storedSession, closePanel])
 
   const runTool = useCallback(async kind => {
+    const audit = kind === 'review' || kind === 'pacing'
+    if (audit && (!chapter || !selected?.startsWith(book + '/正文/') || /\.草稿-\d+\.md$/.test(selected))) {
+      setError('先打开一章正文，例如「正文/第001章.md」。')
+      return
+    }
+    if (audit && (dirty || saving || conflict)) {
+      setError('请先保存本章并处理磁盘变更，再分析正文。')
+      return
+    }
+    const request = ++panelRequest.current
     setPanel({ kind, loading: true })
     try {
-      if (kind === 'volume') {
-        const data = await api('/volume', { method: 'POST', body: { ws: workspace, book, model: auditModel } })
-        const list = await api('/volume?ws=' + workspace + '&book=' + encodeURIComponent(book))
-        setPanel({ kind: 'volume', data: list, fresh: data.volume })
-      } else if (kind === 'style') {
-        const data = await api('/style', { method: 'POST', body: { ws: workspace, book, model: auditModel } })
-        setPanel({ kind: 'style', data })
-      }
+      const body = { ws: workspace, book, model: auditModel,
+        ...(audit ? { chapter, path: selected, expected_revision: page.revision } : {}) }
+      const result = await api('/' + kind, { method: 'POST', body })
+      if (request !== panelRequest.current) return
+      // POST /review 返回单条，POST /pacing 返回 entry；面板统一使用 GET 的嵌套结构。
+      const data = kind === 'volume' ? await api('/volume' + bookQuery)
+        : kind === 'review' ? { review: { chapters: [result] } }
+        : kind === 'pacing' ? { pacing: { chapters: [result.entry] }, problems: result.problems }
+        : result
+      if (request !== panelRequest.current) return
+      setPanel({ kind, data })
+      void reload()
     } catch (err) {
-      setPanel({ kind, error: String(err.message || err) })
+      if (request === panelRequest.current) setPanel({ kind, error: errorMessage(err) })
     }
-  }, [workspace, book, auditModel])
+  }, [chapter, selected, workspace, book, bookQuery, auditModel, page.revision, dirty, saving, conflict, reload])
 
-  const addIdea = useCallback(async () => {
+  const updateIdea = useCallback(async (action, id) => {
     const text = ideaDraft.trim()
-    if (!text) return
+    if (ideaBusy || (action === 'add' && !text)) return
+    setIdeaBusy(true)
+    const request = ++panelRequest.current
     try {
-      await api('/idea', { method: 'POST', body: { ws: workspace, book, action: 'add', text, placed_chapter: chapterNo(selected) } })
-      setIdeaDraft('')
-      const data = await api('/ideas?ws=' + workspace + '&book=' + encodeURIComponent(book) + '&chapter=' + chapterNo(selected))
-      setPanel({ kind: 'ideas', data })
+      const fields = action === 'add' ? { text, placed_chapter: chapter } : { id, chapter }
+      await api('/idea', { method: 'POST', body: { ws: workspace, book, action, ...fields } })
+      if (request !== panelRequest.current) return
+      if (action === 'add') setIdeaDraft(current => current.trim() === text ? '' : current)
+      const data = await api('/ideas' + bookQuery + '&chapter=' + chapter)
+      if (request === panelRequest.current) setPanel({ kind: 'ideas', data })
+      void reload()
     } catch (err) {
-      setPanel(current => ({ ...(current || {}), error: String(err.message || err) }))
+      if (request === panelRequest.current) setPanel({ kind: 'ideas', error: errorMessage(err) })
+    } finally {
+      setIdeaBusy(false)
     }
-  }, [ideaDraft, workspace, book, selected, chapterNo])
-
-  const markIdea = useCallback(async (id, action) => {
-    try {
-      await api('/idea', { method: 'POST', body: { ws: workspace, book, action, id, chapter: chapterNo(selected) } })
-      const data = await api('/ideas?ws=' + workspace + '&book=' + encodeURIComponent(book) + '&chapter=' + chapterNo(selected))
-      setPanel({ kind: 'ideas', data })
-    } catch (err) {
-      setPanel(current => ({ ...(current || {}), error: String(err.message || err) }))
-    }
-  }, [workspace, book, selected, chapterNo])
+  }, [ideaDraft, ideaBusy, workspace, book, bookQuery, chapter, reload])
+  const addIdea = () => updateIdea('add')
+  const markIdea = (id, action) => updateIdea(action, id)
 
   const openDiff = useCallback(async name => {
-    setPanel(current => ({ ...(current || {}), diffLoading: name }))
+    const request = ++panelRequest.current
+    setPanel(current => ({ ...current, diffLoading: name }))
     try {
-      const query = '?ws=' + workspace + '&book=' + encodeURIComponent(book)
-        + '&path=' + encodeURIComponent(selected || '') + '&name=' + encodeURIComponent(name)
-      const data = await api('/version-diff' + query)
-      setPanel(current => ({ ...(current || {}), diffLoading: null, diff: { name, ...data } }))
+      const data = await api('/version-diff' + fileQuery + '&name=' + encodeURIComponent(name))
+      if (request !== panelRequest.current) return
+      setPanel(current => ({ ...current, diffLoading: null, diff: { name, ...data } }))
     } catch (err) {
-      setPanel(current => ({ ...(current || {}), diffLoading: null, diff: null, error: String(err.message || err) }))
+      if (request === panelRequest.current) setPanel({ kind: 'hist', error: errorMessage(err) })
     }
-  }, [workspace, book, selected])
+  }, [fileQuery])
 
   const restoreVersion = useCallback(async name => {
+    const request = ++panelRequest.current
+    if (!await commit('restore', name) || request !== panelRequest.current) return
     try {
-      await api('/restore', { method: 'POST', body: { ws: workspace, book, path: selected, name } })
-      const file = await api('/file?ws=' + workspace + '&path=' + encodeURIComponent(selected || ''))
-      setContent(file.content || '')
-      setSaved(file.content || '')
-      const data = await api('/versions?ws=' + workspace + '&book=' + encodeURIComponent(book)
-        + '&path=' + encodeURIComponent(selected || ''))
-      setPanel({ kind: 'hist', data, diff: null })
+      const data = await api('/versions' + fileQuery)
+      if (request === panelRequest.current) setPanel({ kind: 'hist', data })
     } catch (err) {
-      setPanel(current => ({ ...(current || {}), error: String(err.message || err) }))
+      if (request === panelRequest.current) setPanel({ kind: 'hist', error: errorMessage(err) })
     }
-  }, [workspace, book, selected])
+  }, [fileQuery, commit])
 
   const startAnalysis = useCallback(() => {
+    setChatOpen(true)
+    setDrawer(compact ? 'chat' : '')
     const source = refSource.trim()
     if (!source) {
       setMessages(current => [...current, {
@@ -1138,40 +1538,75 @@ function Workbench() {
       '要求：只做客观拆解，不编造；每完成一份就用 ink_workspace 写盘，写完告诉我完成了哪些文件。'
     ].join('\n')
     void send(prompt)
-  }, [refSource, refBookName, send])
+  }, [refSource, refBookName, send, compact])
 
 
   useEffect(() => {
     if (chatRef.current) chatRef.current.scrollTop = chatRef.current.scrollHeight
-  }, [messages])
+  }, [messages, streamText])
 
-  // The agent writes through the ink_workspace tool; the pane follows the
-  // disk and never overwrites an unsaved draft.
-  useEffect(() => {
-    if (!selected || !PORTED.has(workbench)) return
-    const timer = setInterval(async () => {
-      try {
-        const file = await api(`/file?ws=${workspace}&path=${encodeURIComponent(selected)}`)
-        if (textRef.current === savedRef.current && (file.content || '') !== savedRef.current) {
-          setContent(file.content || '')
-          setSaved(file.content || '')
-        }
-      } catch (err) { /* transient */ }
-    }, 3000)
-    return () => clearInterval(timer)
-  }, [selected, workspace, workbench])
-
-  const groups = useMemo(() => {
+  const scoped = useMemo(() => {
     const prefix = book ? book + '/' : ''
-    // AGENTS.md 是给 Agent 的约定文件，不当稿子列出来
-    const scoped = (prefix ? files.filter(file => file.path.startsWith(prefix)) : files)
-      .filter(file => basename(file.path) !== 'AGENTS.md')
-      .map(file => ({ ...file, display: prefix ? file.path.slice(prefix.length) : file.path }))
-    return groupFiles(scoped)
+    return files.filter(file => file.path.startsWith(prefix) && basename(file.path) !== 'AGENTS.md')
+      .map(file => ({ ...file, display: file.path.slice(prefix.length) }))
   }, [files, book])
-  const nav = useMemo(() => chapterNav(files, selected), [files, selected])
+  const groups = useMemo(() => {
+    const term = query.trim().toLowerCase()
+    return groupFiles(term ? scoped.filter(file => file.display.toLowerCase().includes(term)) : scoped)
+  }, [scoped, query])
+  const nav = useMemo(() => chapterNav(scoped, selected), [scoped, selected])
   const wordCount = useMemo(() => (content.match(/[\u4e00-\u9fa5]/g) || []).length, [content])
   const markdown = selected ? /\.(md|markdown)$/i.test(selected) : false
+
+  const showFiles = compact ? drawer === 'files' : filesOpen
+  const showChat = compact ? drawer === 'chat' : chatOpen
+  const showPreview = editorMode === 'preview' && markdown
+  const preview = useMemo(() => {
+    if (!project) return refEntry ? renderMarkdown(refEntry.content) : ''
+    return showPreview ? renderMarkdown(content) : ''
+  }, [project, refEntry, showPreview, content])
+  const drafts = [...manuscriptDrafts.keys()].filter(key => key.startsWith(draftKey(workspace, '')))
+  const fileRows = useMemo(() => groups.map(([dir, list]) => jsxs('details', {
+    className: 'ink-file-group',
+    open: true,
+    children: [
+      jsxs('summary', { children: [dir, jsx('span', { children: list.length })] }),
+      list.map(file => jsxs('button', {
+        type: 'button',
+        disabled: busy || saving,
+        'aria-current': file.path === selected ? 'page' : undefined,
+        title: file.display,
+        onClick: () => { setDrawer(''); void open(file.path) },
+        children: [
+          jsx('span', { children: basename(file.display) }),
+          manuscriptDrafts.has(draftKey(workspace, file.path))
+            ? jsx('i', { className: 'ink-dirty-dot', title: '未保存', 'aria-label': '未保存' }) : null
+        ]
+      }, file.path))
+    ]
+  }, dir)), [groups, workspace, selected, open, busy, saving, dirty])
+  useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => setNotice(''), 4500)
+    return () => clearTimeout(timer)
+  }, [notice])
+
+  useEffect(() => {
+    if (!toolsOpen && !drawer) return
+    const dismiss = event => {
+      if (event.key === 'Escape') {
+        if (toolsOpen) setToolsOpen(false)
+        else setDrawer('')
+      }
+    }
+    const outside = event => { if (!event.target.closest?.('.ink-more')) setToolsOpen(false) }
+    document.addEventListener('keydown', dismiss)
+    document.addEventListener('mousedown', outside)
+    return () => {
+      document.removeEventListener('keydown', dismiss)
+      document.removeEventListener('mousedown', outside)
+    }
+  }, [toolsOpen, drawer])
 
   const body = (() => {
     if (leftView === 'reference' && refEntry) {
@@ -1185,13 +1620,13 @@ function Workbench() {
               jsx('span', { children: refEntry.path }),
               jsx('div', { style: { flex: 1 } }),
               jsx('button', { type: 'button', onClick: attachReference, children: '附加到对话' }),
-              jsx('button', { type: 'button', disabled: refBusy, onClick: () => void importReference(), children: '导入项目' }),
+              jsx('button', { type: 'button', disabled: refBusy || !book, title: book ? '导入《' + book + '》' : '请先选择一本书', onClick: () => void importReference(), children: '导入项目' }),
               jsx('button', { type: 'button', onClick: () => setRefEntry(null), children: '关闭' })
             ]
           }),
           jsx('div', {
             className: 'ink-markdown',
-            dangerouslySetInnerHTML: { __html: renderMarkdown(refEntry.content) }
+            dangerouslySetInnerHTML: { __html: preview }
           })
         ]
       })
@@ -1213,72 +1648,111 @@ function Workbench() {
       })
     }
     if (selected === null) {
-      return jsx('div', {
-        className: 'ink-empty',
-        children: jsx('p', { children: '从左边选一篇打开；这个工作区还是空的就让 Agent 写第一笔（/story 或 /story-long-write）。' })
-      })
-    }
-    if (editorMode === 'preview' && markdown) {
       return jsxs('div', {
+        className: 'ink-empty ink-welcome',
         children: [
-          jsx('div', {
-            className: 'ink-markdown',
-            dangerouslySetInnerHTML: { __html: renderMarkdown(content) }
-          }),
-          nav.index !== undefined ? jsxs('nav', {
-            className: 'ink-chapter-nav',
-            'aria-label': '章节切换',
-            children: [
-              jsx('button', { type: 'button', disabled: nav.prev === undefined, onClick: () => { if (nav.prev) void open(nav.prev) }, children: '← 上一章' }),
-              jsx('span', { children: `第 ${nav.index + 1} / ${nav.total} 章` }),
-              jsx('button', { type: 'button', disabled: nav.next === undefined, onClick: () => { if (nav.next) void open(nav.next) }, children: '下一章 →' })
-            ]
-          }) : null
+          inkIcon('book', 30),
+          jsx('h2', { children: book ? '《' + book + '》' : '开始一本新书' }),
+          jsx('p', { children: book ? '打开目录选择文件或新建章节，也可以让 Hermes 起草下一章。' : '输入书名后，Ink 会为你建好目录和一份总纲。' }),
+          jsx('button', {
+            type: 'button',
+            onClick: () => {
+              setFilesOpen(true)
+              if (compact) setDrawer('files')
+              if (!book) setNewBookOpen(true)
+            },
+            children: book ? '打开目录' : '新建书目'
+          })
         ]
       })
     }
+    if (showPreview) {
+      return jsx('div', {
+        className: 'ink-markdown',
+        dangerouslySetInnerHTML: { __html: preview }
+      }, selected)
+    }
     return jsx('textarea', {
       value: content,
+      'aria-label': '编辑 ' + basename(selected),
+      readOnly: readonly || deleting,
       'data-format': 'prose',
-      onChange: event => setContent(event.target.value),
-      onKeyDown,
+      onChange: event => edit(event.target.value),
       spellCheck: false
-    })
+    }, selected)
   })()
 
-  return jsx('div', {
+  const errorBox = error ? jsxs('div', {
+    className: 'ink-error', role: 'alert',
+    children: [
+      jsx('span', { children: error }),
+      project && dirty && !conflict ? jsx('button', { type: 'button', disabled: saving, onClick: () => void saveCopy(), children: '另存草稿' }) : null,
+      jsx('button', { type: 'button', onClick: () => setError(null), children: '关闭' })
+    ]
+  }) : null
+
+  return jsxs('div', {
     className: 'ink-host',
     ref: hostRef,
     style: { '--os-tree-w': treeW + 'px', '--os-chat-w': chatW + 'px' },
+    'data-compact': compact ? 'true' : undefined,
+    'data-files': showFiles ? 'open' : 'closed',
+    'data-chat': showChat ? 'open' : 'closed',
     'data-workbench': workbench,
-    'data-story-files': filesOpen ? 'open' : 'closed',
     children: [
       jsxs('div', {
         className: 'ink-brandbar',
         children: [
-          jsx('span', { className: 'ink-logo', children: '✦' }),
+          jsx('span', { className: 'ink-logo', children: inkIcon('pen', 16) }),
           jsxs('span', { className: 'ink-brandname', children: [
             jsx('b', { children: 'Ink' }),
             jsx('i', { children: '长篇小说工作台' })
           ] }),
           jsx('span', {
             className: 'ink-brandstatus',
-            children: book
+            children: !project ? '素材库' : book
               ? book + (selected ? ' · ' + selected.split('/').pop().replace(/\.md$/, '') : '')
                 + ' · ' + wordCount.toLocaleString('zh-Hans-CN') + ' 字'
               : '未选择书目'
           }),
-          jsx('span', { className: 'ink-brandspacer' })
+          jsx('span', { className: 'ink-brandspacer' }),
+          drafts.length ? jsxs('button', {
+            type: 'button', className: 'ink-drafts',
+            title: '当前窗口内暂存。关闭窗口前请保存所有草稿。点击定位未保存的文件。',
+            disabled: saving || busy,
+            onClick: () => {
+              const paths = drafts.map(key => key.slice(workspace.length + 1))
+              const path = paths.find(item => item !== selected) || paths[0]
+              const targetBook = path.split('/')[0]
+              setLeftView('project')
+              setDrawer('')
+              if (targetBook !== book) {
+                try { localStorage.setItem('ink.last.' + workspace + '.' + targetBook, path) } catch { /* optional */ }
+                changeBook(targetBook)
+              } else void open(path)
+            },
+            children: [jsx('i', { className: 'ink-dirty-dot' }), drafts.length + ' 未保存']
+          }) : null,
+          jsxs('button', {
+            type: 'button', className: 'ink-pane-toggle', 'aria-pressed': showFiles,
+            onClick: () => compact ? setDrawer(showFiles ? '' : 'files') : setFilesOpen(value => !value),
+            children: [inkIcon('files'), '目录']
+          }),
+          jsxs('button', {
+            type: 'button', className: 'ink-pane-toggle', 'aria-pressed': showChat,
+            onClick: () => compact ? setDrawer(showChat ? '' : 'chat') : setChatOpen(value => !value),
+            children: [inkIcon('chat'), '对话']
+          })
         ]
       }),
       jsxs('div', {
       className: 'ink-split-surface',
       'data-open': 'true',
       'data-workbench': workbench,
-      'data-story-files': filesOpen ? 'open' : 'closed',
-      children: [
+        children: [
         jsxs('aside', {
           className: 'ink-tree',
+          hidden: !showFiles,
           style: { gridColumn: 1, gridRow: 2 },
           children: [
             jsxs('div', {
@@ -1287,19 +1761,15 @@ function Workbench() {
                 jsxs('span', {
                   className: 'ink-brand-cluster',
                   children: [
-                    jsx('strong', { children: jsxs('span', { children: ['✦ ', jsx('span', { children: 'Ink' })] }) }),
+                    inkIcon('book', 16),
                     books.length > 0
                       ? jsx('select', {
                           className: 'ink-book-picker',
                           value: book,
                           title: '切换书目（每本书一个 Hermes 会话，切书就切会话）',
-                          onChange: event => {
-                            const next = event.target.value
-                            setSelected(null)
-                            setContent('')
-                            setSaved('')
-                            setBook(next)
-                          },
+                          disabled: busy || saving,
+                          'aria-label': '切换书目',
+                          onChange: event => changeBook(event.target.value),
                           children: books.map(name => jsx('option', { value: name, children: name }, name))
                         })
                       : jsx('span', { className: 'ink-kind', children: '还没有书' })
@@ -1312,25 +1782,26 @@ function Workbench() {
                       type: 'button',
                       title: '新建一本书',
                       'aria-label': '新建一本书',
-                      onClick: () => { setNewBookName(''); setNewBookOpen(open => !open) },
-                      children: '＋'
+                      onClick: () => { setNewChapterOpen(false); setNewBookName(''); setNewBookOpen(open => !open) },
+                      children: inkIcon('add')
                     }),
                     jsx('button', {
                       type: 'button',
                       onClick: () => { void reload(); if (leftView === 'reference') void loadReference() },
                       title: '刷新',
                       'aria-label': '刷新',
-                      children: '↻'
+                      disabled: busy || saving,
+                      children: inkIcon('refresh')
                     }),
                     book
                       ? jsx('button', {
                           type: 'button',
                           className: 'ink-danger',
-                          disabled: busy,
+                          disabled: busy || saving,
                           title: '删除这本书（连同目录下所有文件）',
                           'aria-label': '删除这本书',
                           onClick: () => void deleteBook(),
-                          children: '🗑'
+                          children: inkIcon('trash')
                         })
                       : null
                   ]
@@ -1347,13 +1818,13 @@ function Workbench() {
                       placeholder: '新书名字，回车创建',
                       onChange: event => setNewBookName(event.target.value),
                       onKeyDown: event => {
-                        if (event.key === 'Enter') void createBook()
+                        if (event.key === 'Enter' && !event.nativeEvent?.isComposing) void createBook()
                         if (event.key === 'Escape') setNewBookOpen(false)
                       }
                     }),
                     jsx('button', {
                       type: 'button',
-                      disabled: busy || !newBookName.trim(),
+                      disabled: busy || saving || !newBookName.trim(),
                       onClick: () => void createBook(),
                       children: '创建'
                     })
@@ -1371,17 +1842,43 @@ function Workbench() {
                 type: 'button',
                 role: 'tab',
                 'aria-selected': leftView === id,
-                onClick: () => setLeftView(id),
+                onClick: () => { closePanel(); setLeftView(id) },
                 children: label
               }, id))
             }),
-            error !== null ? jsxs('div', {
-              className: 'ink-error',
-              role: 'alert',
+            compact && showFiles ? errorBox : null,
+            project && book ? jsxs('div', {
+              className: 'ink-new-chapter',
               children: [
-                jsx('span', { children: error }),
-                jsx('button', { type: 'button', onClick: () => void reload(), children: '重试' })
+                jsxs('button', {
+                  type: 'button', disabled: busy || saving, 'aria-expanded': newChapterOpen,
+                  onClick: () => { setNewBookOpen(false); setNewChapterOpen(value => !value) },
+                  children: [inkIcon('add', 14), newChapterOpen ? '收起' : '新建章节']
+                }),
+                newChapterOpen ? jsxs('div', {
+                  className: 'ink-newbook',
+                  children: [
+                    jsx('input', {
+                      autoFocus: true, maxLength: 120, 'aria-label': '章节标题',
+                      value: chapterTitle, placeholder: '标题可选，自动续号',
+                      onChange: event => setChapterTitle(event.target.value),
+                      onKeyDown: event => {
+                        if (event.nativeEvent?.isComposing) return
+                        if (event.key === 'Enter') void createChapter()
+                        if (event.key === 'Escape') setNewChapterOpen(false)
+                      }
+                    }),
+                    jsx('button', { type: 'button', disabled: busy || saving, onClick: () => void createChapter(), children: '创建' })
+                  ]
+                }) : null
               ]
+            }) : null,
+            project && files.length ? jsx('input', {
+              type: 'search', className: 'ink-file-search', value: query,
+              'aria-label': '筛选本书文件',
+              placeholder: '筛选章号、标题或目录',
+              onChange: event => setQuery(event.target.value),
+              onKeyDown: event => { if (event.key === 'Escape') setQuery('') }
             }) : null,
             leftView === 'reference'
               ? jsxs('nav', {
@@ -1426,6 +1923,11 @@ function Workbench() {
                         })
                       ]
                     }),
+                    reference?.books?.length ? jsx('input', {
+                      type: 'search', className: 'ink-file-search', value: refFilter,
+                      'aria-label': '筛选素材', placeholder: '筛选章号或素材标题',
+                      onChange: event => setRefFilter(event.target.value)
+                    }) : null,
                     reference
                       ? jsx('div', {
                           className: 'ink-ref-count',
@@ -1435,14 +1937,14 @@ function Workbench() {
                       : null,
                     refBusy ? jsx('div', { className: 'ink-warning', children: '读取中…' }) : null,
                     reference === null
-                      ? jsx('div', { className: 'ink-empty', children: jsx('p', { children: '素材库是全局的（四个工作台共用）。把要拆解的小说放进 _reference/<书名>/，或用下面「拆解原文」。' }) })
+                      ? jsx('div', { className: 'ink-empty', children: jsx('p', { children: '选择原文后点击「拆解原文」，结果会保存在全局素材库。' }) })
                       : (reference.books.length === 0
                           ? jsx('div', { className: 'ink-empty', children: jsx('p', { children: '还没有拆解结果。' }) })
                           : reference.books.map(bookItem => {
                               const query = refFilter.trim().toLowerCase()
                               const hits = bookItem.entries.filter(entry => !query
                                 || entry.title.toLowerCase().includes(query)
-                                || String(chapterNoOf(entry.title)).includes(query))
+                                || (chapterNoOf(entry.title) > 0 && String(chapterNoOf(entry.title)).includes(query)))
                               const byKind = new Map()
                               for (const entry of hits) {
                                 if (!byKind.has(entry.kind)) byKind.set(entry.kind, [])
@@ -1456,14 +1958,7 @@ function Workbench() {
                                 'data-selected': refEntry && refEntry.book === bookItem.book && refEntry.path === entry.path ? 'true' : undefined,
                                 title: entry.path + ' · ' + entry.chars + ' 字',
                                 onClick: () => void openReference(bookItem.book, entry.path),
-                                style: {
-                                  display: 'flex', width: '100%', boxSizing: 'border-box',
-                                  alignItems: 'baseline', gap: '6px',
-                                  padding: '3px 8px', minHeight: '22px', lineHeight: '1.5',
-                                  border: 0, borderRadius: '5px', background: 'transparent',
-                                  color: 'inherit', textAlign: 'left', cursor: 'pointer',
-                                  font: '11.5px/1.5 inherit'
-                                },
+                                className: 'ink-ref-item',
                                 children: entry.title
                               }, bookItem.book + ':' + entry.path)
                               return jsxs('details', {
@@ -1478,19 +1973,6 @@ function Workbench() {
                                       })
                                     ]
                                   }),
-                                  jsx('input', {
-                                    className: 'ink-ref-search',
-                                    value: refFilter,
-                                    placeholder: '筛选：章号或标题…',
-                                    onChange: event => setRefFilter(event.target.value),
-                                    style: {
-                                      width: '100%', boxSizing: 'border-box', minHeight: '24px',
-                                      margin: '2px 0 6px', padding: '2px 7px',
-                                      border: '1px solid var(--os-border)', borderRadius: '5px',
-                                      color: 'inherit', background: 'var(--dsw-alias-bg-base)',
-                                      font: '11px/1.5 inherit', outline: 'none'
-                                    }
-                                  }),
                                   kinds.length === 0
                                     ? jsx('div', { className: 'ink-ref-browse-empty', children: '没有匹配的素材' })
                                     : kinds.map(kind => {
@@ -1498,7 +1980,7 @@ function Workbench() {
                                         const sections = kind === '章节摘要' ? chunkChapters(rows) : [['', rows]]
                                         return jsxs('details', {
                                           className: 'ink-file-folder',
-                                          open: kind !== '章节摘要',
+                                          open: Boolean(query) || kind !== '章节摘要',
                                           children: [
                                             jsxs('summary', { children: [kind, jsx('span', { children: rows.length })] }),
                                             ...sections.map(([label, list], index) => label
@@ -1523,25 +2005,14 @@ function Workbench() {
               : jsx('nav', {
               className: 'ink-project-nav',
               'aria-label': '小说项目文件',
-              children: groups.map(([dir, list]) => jsxs('details', {
-                className: 'ink-file-group',
-                open: true,
-                children: [
-                  jsxs('summary', { children: [dir, jsx('span', { children: list.length })] }),
-                  list.map(file => jsx('button', {
-                    type: 'button',
-                    'data-selected': file.path === selected ? 'true' : undefined,
-                    title: file.display || file.path,
-                    onClick: () => void open(file.path),
-                    children: basename(file.display || file.path)
-                  }, file.path))
-                ]
-              }, dir))
+              children: fileRows.length ? fileRows
+                : jsx('div', { className: 'ink-ref-browse-empty', children: query ? '没有匹配的文件' : busy ? '加载中…' : '暂无文件' })
             })
           ]
         }),
         jsx('div', {
           className: 'ink-resizer',
+          hidden: compact || !showFiles,
           style: { gridColumn: 2, gridRow: 2 },
           role: 'separator',
           'aria-orientation': 'vertical',
@@ -1550,9 +2021,11 @@ function Workbench() {
         }),
         jsxs('main', {
           className: 'ink-editor',
+          hidden: compact && Boolean(drawer),
+          onKeyDown,
           style: { gridColumn: 3, gridRow: 2 },
           children: [
-            jsxs('header', {
+            project ? jsxs('header', {
               children: [
                     selected !== null ? jsx('span', {
                       className: 'ink-word-count',
@@ -1568,15 +2041,15 @@ function Workbench() {
                         type: 'button',
                         role: 'tab',
                         'aria-selected': editorMode === mode,
-                        tabIndex: editorMode === mode ? 0 : -1,
+                        tabIndex: 0,
                         onClick: () => setEditorMode(mode),
                         children: label
                       }, mode))
                     }) : null,
-                    jsxs('div', {
+                    book ? jsxs('div', {
                       className: 'ink-tools',
                       children: [
-                        ...TOOL_ITEMS.filter(item => toolPins.includes(item.kind)).map(item => jsx('button', {
+                        ...activeTools.filter(item => toolPins.includes(item.kind)).map(item => jsx('button', {
                           type: 'button',
                           className: 'ink-ctx-toggle',
                           'data-on': panel && panel.kind === item.kind ? 'true' : undefined,
@@ -1585,15 +2058,6 @@ function Workbench() {
                           onClick: () => void openPanel(item.kind),
                           children: item.label
                         }, item.kind)),
-                        selected
-                          ? jsx('button', {
-                              type: 'button',
-                              className: 'ink-ctx-toggle ink-danger',
-                              title: '删除当前文件（含历史版本）',
-                              onClick: () => void deleteFile(selected),
-                              children: '删除'
-                            })
-                          : null,
                         jsxs('div', {
                           className: 'ink-more',
                           children: [
@@ -1608,7 +2072,7 @@ function Workbench() {
                               ? jsxs('div', {
                                   className: 'ink-more-menu',
                                   children: [
-                                    ...TOOL_ITEMS.filter(item => !toolPins.includes(item.kind)).map(item => jsx('button', {
+                                    ...activeTools.filter(item => !toolPins.includes(item.kind)).map(item => jsx('button', {
                                       type: 'button',
                                       'data-on': panel && panel.kind === item.kind ? 'true' : undefined,
                                       disabled: item.needsFile ? selected === null : false,
@@ -1618,42 +2082,70 @@ function Workbench() {
                                     jsx('button', {
                                       type: 'button',
                                       className: 'ink-more-custom',
-                                      onClick: () => { setToolsOpen(false); setPanel({ kind: 'tools' }) },
+                                      onClick: () => { setToolsOpen(false); void openPanel('tools') },
                                       children: '自定义…'
-                                    })
+                                    }),
+                                    selected && !readonly ? jsx('button', {
+                                      type: 'button',
+                                      className: 'ink-danger',
+                                      disabled: busy || saving || dirty,
+                                      title: dirty ? '请先保存当前草稿' : '删除当前文件及其所有历史版本',
+                                      onClick: () => { setToolsOpen(false); void deleteFile(selected) },
+                                      children: '删除当前文件'
+                                    }) : null
                                   ]
                                 })
                               : null
                           ]
                         })
                       ]
-                    }),
-                    dirty && selected !== null ? jsx('button', {
+                    }) : null,
+                    readonly ? jsx('span', { className: 'ink-word-count', title: '由追踪数据自动生成，请通过对应工具更新', children: '只读' }) : null,
+                    dirty && !conflict ? jsx('button', {
                       type: 'button',
                       className: 'ink-save',
                       'data-dirty': 'true',
                       title: '保存（Ctrl+S）',
-                      disabled: busy,
-                      onClick: () => void save(),
-                      children: busy ? '保存中…' : '保存'
+                      disabled: busy || saving,
+                      onClick: () => void commit('save'),
+                      children: saving ? '保存中…' : '保存'
                     }) : null
                   ]
-                }),
+                }) : null,
+                !compact || !drawer ? errorBox : null,
+                notice ? jsx('div', { className: 'ink-notice', role: 'status', children: notice }) : null,
+                project && conflict ? jsxs('div', {
+                  className: 'ink-conflict', role: 'alert',
+                  children: [
+                    jsx('strong', { children: conflict.missing
+                      ? '原文件已移走或删除，窗口中仍有副本。' : '磁盘版本已更改。你的草稿仍保留在编辑器里。' }),
+                    conflict.missing ? null : jsxs('details', { children: [
+                      jsx('summary', { children: '查看磁盘版本' }),
+                      jsx('pre', { children: conflict.content || '（空文件）' })
+                    ] }),
+                    jsxs('div', { children: [
+                      jsx('button', { type: 'button', disabled: saving, onClick: () => void saveCopy(), children: '另存草稿' }),
+                      jsx('button', { type: 'button', disabled: saving, onClick: useDisk, children: conflict.missing ? '放弃副本' : '载入磁盘版' }),
+                      jsx('button', { type: 'button', disabled: saving, onClick: () => void commit('overwrite'), children: conflict.missing ? '重新创建' : '用草稿覆盖' })
+                    ] })
+                  ]
+                }) : null,
                 panel ? jsxs('div', { className: 'ink-ctx', children: [
                   jsxs('div', { className: 'ink-ctx-head', children: [
                     jsx('strong', { children: PANEL_TITLES[panel.kind] || '面板' }),
                     jsx('button', {
                       type: 'button',
                       className: 'ink-ctx-close',
-                      onClick: () => setPanel(null),
+                      onClick: closePanel,
+                      'aria-label': '关闭面板',
                       children: '×'
                     })
                   ] }),
-                  panel.loading ? jsx('div', { className: 'ink-ctx-line', children: '处理中…（审校要一次模型调用，约 10–30 秒）' }) : null,
+                  panel.loading ? jsx('div', { className: 'ink-ctx-line', role: 'status', children: '正在加载…' }) : null,
                   panel.error ? jsx('div', { className: 'ink-ctx-line', children: '失败：' + panel.error }) : null,
                   !panel.loading && !panel.error && panel.kind === 'ctx'
                     ? jsxs('div', { children: [
-                        jsx('div', { className: 'ink-ctx-line', children: [
+                        jsxs('div', { className: 'ink-ctx-line', children: [
                           jsx('span', { children: '受保护 ' + panel.data.protected_tokens + ' / 合计 ' + panel.data.total_tokens + ' tokens' })
                         ] }),
                         ...(panel.data.items || []).map(item => jsxs('div', {
@@ -1692,6 +2184,8 @@ function Workbench() {
                               }),
                               jsx('button', {
                                 type: 'button',
+                                disabled: saving || dirty || Boolean(conflict) || readonly,
+                                title: dirty ? '请先保存当前草稿' : '恢复历史版本',
                                 onClick: () => void restoreVersion(row.name),
                                 children: '恢复'
                               })
@@ -1700,43 +2194,44 @@ function Workbench() {
                         }, row.name)),
                         panel.diff
                           ? jsxs('div', { className: 'ink-diff', children: [
-                              jsx('div', { className: 'ink-ctx-line', children: [
+                              jsxs('div', { className: 'ink-ctx-line', children: [
                                 jsx('span', { children: panel.diff.name }),
                                 jsx('small', { children: '+' + panel.diff.added + ' / −' + panel.diff.removed })
                               ] }),
-                              jsx('pre', { children: panel.diff.diff || '（没有差异）' })
+                              jsx('pre', { children: panel.diff.diff || '（没有差异）' }),
+                              panel.diff.truncated ? jsx('small', { children: '仅展示前 400 行差异' }) : null
                             ] })
                           : null
                       ] })
                     : null,
                   !panel.loading && !panel.error && panel.kind === 'review'
                     ? (() => {
-                        const KIND = { continuity: '连续性', character: '人物', style: '文风', pacing: '节奏', other: '其他' }
+                        const KIND = { continuity: '连续性', outline: '细纲', character: '人物', style: '文风', pacing: '节奏', other: '其他' }
                         const SEV = { high: '高', medium: '中', low: '低' }
                         const rows = (panel.data.review && panel.data.review.chapters) || []
-                        const want = chapterNo(selected)
-                        const entry = (want && rows.find(row => Number(row.chapter) === want)) || (rows.length ? rows[rows.length - 1] : null)
+                        const entry = analysisFor(rows, chapter, currentFile)
                         if (entry === null) {
                           return jsxs('div', { children: [
                             jsx('button', {
                               type: 'button',
                               className: 'ink-ctx-run',
-                              onClick: () => void runAudit('review'),
+                              onClick: () => void runTool('review'),
                               children: '审校当前章'
                             }),
-                            jsx('div', { className: 'ink-ctx-line', children: '还没有审校记录' })
+                            jsx('div', { className: 'ink-ctx-line', children: chapter ? '第 ' + chapter + ' 章还没有审校记录' : '还没有审校记录' })
                           ] })
                         }
                         const obs = entry.observations || []
                         const counts = { high: 0, medium: 0, low: 0 }
                         obs.forEach(row => { counts[row.severity] = (counts[row.severity] || 0) + 1 })
-                        const groups = ['continuity', 'character', 'style', 'pacing', 'other']
-                          .map(key => ({ key, items: obs.filter(row => (row.kind || 'other') === key) }))
+                        const groups = Object.keys(KIND)
+                          .map(key => ({ key, items: obs.filter(row => (Object.hasOwn(KIND, row.kind) ? row.kind : 'other') === key) }))
                           .filter(group => group.items.length)
                         const dev = entry.deviation || {}
                         const miss = dev.missing_beats || []
                         const add = dev.added_content || []
                         return jsxs('div', { className: 'ink-review', children: [
+                          analysisNotice(entry),
                           jsxs('div', { className: 'ink-review-head', children: [
                             jsxs('div', { className: 'ink-review-title', children: [
                               jsx('b', { children: '第' + entry.chapter + '章' }),
@@ -1745,12 +2240,12 @@ function Workbench() {
                             jsx('span', {
                               className: 'ink-dev',
                               'data-degree': dev.degree || 'none',
-                              children: '偏离 ' + (dev.degree || 'none')
+                              children: '偏离 ' + ({ none: '无', minor: '轻微', major: '明显' }[dev.degree] || '无')
                             }),
                             jsx('button', {
                               type: 'button',
                               className: 'ink-ctx-run',
-                              onClick: () => void runAudit('review'),
+                              onClick: () => void runTool('review'),
                               children: '重新审校'
                             })
                           ] }),
@@ -1801,19 +2296,19 @@ function Workbench() {
                   !panel.loading && !panel.error && panel.kind === 'pacing'
                     ? (() => {
                         const rows = (panel.data.pacing && panel.data.pacing.chapters) || []
-                        const want = chapterNo(selected)
-                        const entry = (want && rows.find(row => Number(row.chapter) === want)) || (rows.length ? rows[rows.length - 1] : null)
+                        const entry = analysisFor(rows, chapter, currentFile)
                         return jsxs('div', { children: [
                           jsx('button', {
                             type: 'button',
                             className: 'ink-ctx-run',
-                            onClick: () => void runAudit('pacing'),
+                            onClick: () => void runTool('pacing'),
                             children: entry ? '重新给当前章打分' : '给当前章打分'
                           }),
+                          analysisNotice(entry),
                           entry === null
-                            ? jsx('div', { className: 'ink-ctx-line', children: '还没有节奏数据' })
+                            ? jsx('div', { className: 'ink-ctx-line', children: chapter ? '第 ' + chapter + ' 章还没有节奏数据' : '还没有节奏数据' })
                             : jsxs('div', { children: [
-                                jsx('div', { className: 'ink-ctx-line', children: [
+                                jsxs('div', { className: 'ink-ctx-line', children: [
                                   jsx('span', { children: '第' + entry.chapter + '章 · ' + entry.pace + ' · ' + (entry.mood || '') }),
                                   jsx('small', { children: '张力 ' + entry.tension + ' / 情绪 ' + entry.emotion + ' / 信息 ' + entry.info_density + (entry.cliffhanger ? ' · 有钩子' : ' · 无钩子') })
                                 ] }),
@@ -1859,8 +2354,8 @@ function Workbench() {
                     : null,
                   panel.kind === 'tools'
                     ? jsxs('div', { children: [
-                        jsx('div', { className: 'ink-ctx-line', children: [jsx('span', { children: '点亮「主栏」的显示在工具栏，其余收进「更多」' })] }),
-                        ...TOOL_ITEMS.map(item => {
+                        jsxs('div', { className: 'ink-ctx-line', children: [jsx('span', { children: '点亮「主栏」的显示在工具栏，其余收进「更多」' })] }),
+                        ...activeTools.map(item => {
                           const on = toolPins.includes(item.kind)
                           return jsxs('div', {
                             className: 'ink-ctx-line',
@@ -1923,9 +2418,9 @@ function Workbench() {
                             value: ideaDraft,
                             placeholder: '记一条灵感（场景/反转/对白…）',
                             onChange: event => setIdeaDraft(event.target.value),
-                            onKeyDown: event => { if (event.key === 'Enter') void addIdea() }
+                            onKeyDown: event => { if (event.key === 'Enter' && !event.nativeEvent?.isComposing) void addIdea() }
                           }),
-                          jsx('button', { type: 'button', onClick: () => void addIdea(), children: '记一条' })
+                          jsx('button', { type: 'button', disabled: ideaBusy || !ideaDraft.trim(), onClick: () => void addIdea(), children: '记一条' })
                         ] }),
                         ((panel.data && panel.data.ideas) || []).length === 0
                           ? jsx('div', { className: 'ink-ctx-line', children: '灵感库还是空的' })
@@ -1935,10 +2430,10 @@ function Workbench() {
                                 jsx('span', { children: (row.status === 'used' ? '✔ ' : row.status === 'dropped' ? '× ' : '○ ') + row.text }),
                                 jsxs('span', { className: 'ink-ctx-actions', children: [
                                   row.status === 'pending'
-                                    ? jsx('button', { type: 'button', onClick: () => void markIdea(row.id, 'use'), children: '已用' })
+                                    ? jsx('button', { type: 'button', disabled: ideaBusy, onClick: () => void markIdea(row.id, 'use'), children: '已用' })
                                     : null,
                                   row.status === 'pending'
-                                    ? jsx('button', { type: 'button', onClick: () => void markIdea(row.id, 'drop'), children: '弃' })
+                                    ? jsx('button', { type: 'button', disabled: ideaBusy, onClick: () => void markIdea(row.id, 'drop'), children: '弃' })
                                     : null
                                 ] })
                               ]
@@ -1949,8 +2444,8 @@ function Workbench() {
                     ? jsxs('div', { children: [
                         jsx('div', { className: 'ink-ctx-line', children: '只读摘要 · 在「白板」页改，写作时按它走' }),
                         (panel.data && panel.data.boards && panel.data.boards.length)
-                          ? jsxs('div', { children: ((panel.data && panel.data.boards) || []).map(board =>
-                              jsxs('div', { className: 'ink-ctx-line', key: board.id, children: [
+                          ? jsx('div', { children: ((panel.data && panel.data.boards) || []).map(board =>
+                              jsxs('div', { className: 'ink-board', children: [
                                 jsxs('div', { children: [
                                   jsx('strong', { children: board.name }),
                                   jsx('span', { children: '　' + (board.sections || 0) + ' 段 · ' + (board.notes || 0) + ' 条' + (board.match ? ' · 本书' : '') })
@@ -1973,11 +2468,11 @@ function Workbench() {
                           children: (panel.data && panel.data.fingerprint && panel.data.fingerprint.length) ? '重新提取文风' : '从已完稿章节提取文风'
                         }),
                         panel.data && panel.data.summary
-                          ? jsx('div', { className: 'ink-ctx-line', children: [jsx('span', { children: panel.data.summary })] })
+                          ? jsxs('div', { className: 'ink-ctx-line', children: [jsx('span', { children: panel.data.summary })] })
                           : jsx('div', { className: 'ink-ctx-line', children: '还没有文风指纹' }),
                         ...((panel.data && panel.data.fingerprint) || []).map((point, index) => jsx('div', {
                           className: 'ink-ctx-line',
-                          children: [jsx('span', { children: '· ' + point })]
+                          children: jsx('span', { children: '· ' + point })
                         }, 's' + index)),
                         ...Object.entries((panel.data && panel.data.character_voices) || {}).map(([name, voice]) => jsxs('div', {
                           className: 'ink-ctx-line',
@@ -1986,13 +2481,22 @@ function Workbench() {
                       ] })
                     : null
                 ] }) : null,
-                body
+                body,
+                project && nav.index !== undefined ? jsxs('nav', {
+                  className: 'ink-chapter-nav', 'aria-label': '章节切换',
+                  children: [
+                    jsx('button', { type: 'button', disabled: saving || busy || !nav.prev, onClick: () => void open(nav.prev), children: '← 上一章' }),
+                    jsx('span', { children: (nav.index + 1) + ' / ' + nav.total }),
+                    jsx('button', { type: 'button', disabled: saving || busy || !nav.next, onClick: () => void open(nav.next), children: '下一章 →' })
+                  ]
+                }) : null
               ]
             }),
           ]
         }),
         jsx('div', {
           className: 'ink-resizer',
+          hidden: compact || !showChat,
           style: { gridColumn: 4, gridRow: 2 },
           role: 'separator',
           'aria-orientation': 'vertical',
@@ -2001,14 +2505,16 @@ function Workbench() {
         }),
         jsxs('section', {
           className: 'ink-chat',
+          hidden: !showChat,
           style: { gridColumn: 5, gridRow: 2 },
           'aria-label': '对话',
           children: [
+            compact && showChat ? errorBox : null,
             jsxs('header', {
               className: 'ink-chat-head',
               children: [
                 jsx('strong', { children: '对话' }),
-                jsx('span', { children: book ? book : '未选择书目' }),
+                jsx('span', { children: project ? (book || '未选择书目') : '素材库' }),
                 jsx('div', { style: { flex: 1 } }),
                 jsx('select', {
                   className: 'ink-model-picker',
@@ -2028,7 +2534,7 @@ function Workbench() {
                       type: 'button',
                       className: 'ink-model-picker',
                       title: '切换这本书会话用的模型（/model，会话级）',
-                      disabled: modelBusy || modelChoices.length === 0,
+                      disabled: !sessionId || modelBusy || modelChoices.length === 0,
                       'aria-expanded': modelOpen,
                       onClick: () => { setModelQuery(''); setModelOpen(open => !open) },
                       children: (modelRoute ? modelRoute.model : '模型…') + (modelOpen ? ' ▴' : ' ▾')
@@ -2045,7 +2551,7 @@ function Workbench() {
                               onChange: event => setModelQuery(event.target.value),
                               onKeyDown: event => { if (event.key === 'Escape') setModelOpen(false) }
                             }),
-                                                        jsxs('div', {
+                            jsxs('div', {
                               className: 'ink-model-scope',
                               children: [
                                 jsx('button', { type: 'button', 'data-on': modelScope === 'pinned' ? 'true' : undefined,
@@ -2055,7 +2561,7 @@ function Workbench() {
                                 jsx('span', { children: '点 ☆ 收藏' })
                               ]
                             }),
-jsx('div', {
+                            jsx('div', {
                               className: 'ink-model-list',
                               children: (() => {
                                 const q = modelQuery.trim().toLowerCase()
@@ -2124,7 +2630,7 @@ jsx('div', {
                     jsx('button', {
                       type: 'button',
                       className: 'ink-skill-picker',
-                      title: '插入一个写作技能指令（/技能名）',
+                      title: '让 Hermes 加载所选的 ink 写作技能',
                       'aria-expanded': skillOpen,
                       onClick: () => { setSkillQuery(''); setSkillOpen(open => !open) },
                       children: (skillOpen ? '技能 ▴' : '技能 ▾')
@@ -2145,19 +2651,19 @@ jsx('div', {
                               className: 'ink-model-list',
                               children: (() => {
                                 const q = skillQuery.trim().toLowerCase()
-                                const hits = OH_SKILLS.filter(skill => !q
+                                const hits = INK_SKILLS.filter(skill => !q
                                   || skill.name.toLowerCase().includes(q)
                                   || skill.label.toLowerCase().includes(q))
                                 if (hits.length === 0) {
                                   return jsx('div', { className: 'ink-model-empty', children: '没有匹配的技能' })
                                 }
-                                return hits.map(skill => jsx('button', {
+                                return hits.map(skill => jsxs('button', {
                                   type: 'button',
-                                  title: '/' + skill.name,
+                                  title: 'ink:' + skill.name,
                                   onClick: () => { setSkillOpen(false); pickSkill(skill.name) },
                                   children: [
                                     jsx('span', { children: skill.label }),
-                                    jsx('small', { children: '/' + skill.name })
+                                    jsx('small', { children: 'ink:' + skill.name })
                                   ]
                                 }, skill.name))
                               })()
@@ -2203,9 +2709,9 @@ jsx('div', {
                 jsx('textarea', {
                   value: draft,
                   placeholder: '向 Hermes 提问（Ctrl+Enter 发送）',
-                  onChange: event => setDraft(event.target.value),
+                  onChange: event => editChat(event.target.value),
                   onKeyDown: event => {
-                    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+                    if (event.key === 'Enter' && !event.nativeEvent?.isComposing && (event.ctrlKey || event.metaKey)) {
                       event.preventDefault()
                       void send()
                     }

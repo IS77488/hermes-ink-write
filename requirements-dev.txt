@@ -1,0 +1,5 @@
+# Test dependencies only. Hermes supplies FastAPI for the dashboard.
+pytest>=8,<10
+PyYAML>=6,<7
+fastapi>=0.110,<1
+httpx>=0.27,<1

@@ -4,7 +4,7 @@
 本文件记录两边的一一对应关系、为什么这么落，以及实测踩过的坑。
 
 > **实现范围：只有小说工作区。** 上游的短剧 / 互动游戏 / 视频解说三个工作区未实现，
-> 对应技能包也未随插件分发；本文出现「四个技能包」是在描述上游结构，不是本插件的现状。
+> 对应技能包在源码的 `skills/_reserved/` 中保留，当前只注册小说包。
 > 接入方式见 README 的「预留窗口」一节。
 
 ## 一、原项目是怎么组织的
@@ -20,7 +20,7 @@ upstream/
 │       │   └── registerOhStoryProductionTool(...)     生图 / 生视频 / 配音
 │       └── client/index.tsx      157KB React：工作台面板、文件树、Markdown 预览……
 └── packages/knowledge/           ← 上游四个技能包（小说 / 短剧 /
-                                     互动游戏 / 视频解说）；本插件只分发小说
+                                     互动游戏 / 视频解说）；运行包仅含小说
 ```
 
 要点：**技能 + 工具 + HTTP 路由 + UI 面板** 四件套，UI 不是独立应用，而是挂在宿主会话界面里。
@@ -31,10 +31,10 @@ upstream/
 | --- | --- | --- |
 | `package.json` 的 `dsh` 字段 | `plugin.yaml`（name/version/kind/manifest_version） | `plugins/ink/plugin.yaml` |
 | `export function apply(context)` | `def register(ctx)` | `plugins/ink/__init__.py` |
-| `context.skills.registerProvider()` ×4 | `ctx.register_skill(name, SKILL.md)` ×33 | `plugins/ink/skills/` |
+| `context.skills.registerProvider()` ×4 | `ctx.register_skill(name, SKILL.md)` ×14 | `plugins/ink/skills/ink/` |
 | `registerWorkspaceRoute()` | `dashboard/plugin_api.py` → `/api/plugins/ink/*` | `plugins/ink/dashboard/` |
 | 生产工具 / 角色工具 | `ctx.register_tool("ink_workspace")` | `__init__.py` |
-| 斜杠命令 | `ctx.register_command("story"/"drama"/"game"/"recap")` | `__init__.py` |
+| 斜杠命令 | `ctx.register_command("story", ...)` | `__init__.py` |
 | `client/index.tsx` 挂 UI slot | `desktop/plugin.js` → `area: 'routes'`（整页） | `plugins/ink/desktop/` |
 | — | `SIDEBAR_NAV_AREA` 侧栏入口 + `PALETTE_AREA` 命令面板，都跳同一路由 | 同上 |
 
@@ -47,7 +47,7 @@ upstream/
 - `register(ctx)` 启动时调用一次，可用：
   - `ctx.register_tool(name, toolset, schema, handler, check_fn=, override=)`
   - `ctx.register_hook("pre_llm_call" / "post_tool_call")`
-  - `ctx.register_command(name, handler, help=)`
+  - `ctx.register_command(name, handler, description=..., args_hint=...)`
   - `ctx.register_skill(name, path)` —— 只读技能，解析名 `<plugin>:<name>`
   - `ctx.dispatch_tool(name, args)` —— 以父代理上下文调其它工具
 - 工具处理器签名 `handler(args: dict, **kwargs) -> str`，**永远返回 JSON 字符串、永不抛异常**。
@@ -72,16 +72,17 @@ upstream/
 
 ## 四、数据流
 
-```
-用户 ──工作台面板──▶ /api/plugins/ink/file (PUT) ──▶ <Documents>/ink-workspaces/<ws>/*.md
-                                ▲                              │
-Agent ──ink_workspace 工具──────┘                              │
-                                └──── 面板每 3s 轮询 tree + mtime ◀──┘
-                                      （编辑器有未保存草稿时不覆盖）
+```text
+桌面编辑器 ── host.rest ──▶ dashboard/plugin_api.py ──┐
+                                                   ├─▶ ink_files.py ─▶ 本地文件
+Hermes ── ink_workspace ──▶ __init__.py ────────────┤
+                                                   └─▶ ink_state.py ─▶ 追踪表和投影
 ```
 
-对话走 `/api/plugins/ink/chat`：后端读 `config.yaml` 的 provider 配置，服务端发起请求，
-**页面本身不接触任何凭据**。
+- `GET /tree` 返回工作区文件树。`POST /book` 独占创建书目录，`POST /chapter` 根据已有章号创建下一章。
+- 选择文件后，页面可见时约每 3 秒轮询 `GET /file?if_stamp=...`。内容未变时只返回标记。保存、恢复与删除用 `expected_revision` 校验内容版本，冲突时保留草稿。写入正文时先归档旧字节，再用同目录临时文件替换。
+- 对话经 `session.create` 或 `session.resume` 建立，使用 `prompt.submit` 发送，`session.history` 获取历史。`/chat` 为兼容入口。默认书目与固定 profile 的会话分别记录。旧会话的延迟响应不会替换当前对话。
+- `pre_llm_call` 从 `ctx.session_cwd()` 判定当前书，`post_tool_call` 在成功修改正文后排入结算提醒。`ink_boards.py` 负责可选白板摘要和进度回写。
 
 ## 五、踩过的坑（实测）
 
@@ -100,22 +101,21 @@ Agent ──ink_workspace 工具──────┘                           
 ## 六、布局（当前形态）
 
 ```
-第 1 行  40px            品牌条：徽记 + Ink + 副标题 │ 书名 · 当前章 · 字数
+第 1 行  42px            品牌条：徽记 + Ink + 副标题 │ 书名 · 当前章 · 字数
 第 2 行  minmax(0,1fr)   三列：文件树 │ 编辑器 │ 对话
 ```
 
-- `.ink-host` 的 `grid-template-rows: 40px minmax(0, 1fr)`；三列元素内联 `gridRow: 2`，漏一个就被挤到第一行。
+- `.ink-host` 的 `grid-template-rows: 42px minmax(0, 1fr)`；三列元素内联 `gridRow: 2`，漏一个就被挤到第一行。
 - 文件树列内部再分两个页卡：**项目**（工作区）/ **素材库**（`_reference/` 拆解结果）。
-- 面板与宿主导航条重叠时，靠 `--ink-top` 变量让位（`margin-top` + `height: calc(100% - …)`），
-  不要用 `padding` —— 面板背景会盖住宿主标题区，看起来像一条空白带。
+- 两侧栏支持独立收起。宿主容器小于 900px 时，在目录、正文、对话之间切换。
+- 仅 `desktop/workbench.css` 是样式源文件。运行 `python scripts/build-css.py` 同步 `plugin.js` 内嵌样式。
 
 ## 七、素材库（参考小说库）
 
 - 落盘：`<Documents>/ink-workspaces/_reference/<书名>/{章节摘要/第NNN章.md, 全书概要.md, 角色档案.md, 世界观.md, 金手指.md}`
-- 后端：`/reference/list`（按五类分组）、`/reference/file`、`/reference/import`（复制进工作区成为可检索文件）
-- 拆解入口：面板把路径和书名拼成结构化提示，直接发给这本书的会话（`prompt.submit`），
-  由 Agent 读原文、写五份素材到 `workspace="reference"`。**不**在后端自己调模型 ——
-  `plugin_api` 拿不到网关的 API key，自己发请求只会 401。
+- `/reference/list` 识别章节摘要、卷摘要、全书概要、角色档案、世界观、金手指与其他条目。`/reference/file` 可读取原文。`/reference/import` 保留来源书名和子目录，已存在的不同内容会返回 409。
+- 拆解请求经 `prompt.submit` 发往素材库专用会话，由 Hermes 使用 `workspace="reference"` 写入素材。
+
 - `kind` 判定：目录名优先（`章节摘要/…`），平铺文件按文件名匹配（`全书概要.md` → `全书概要`）。
 
 ## 八、每本书自动带 AGENTS.md
@@ -125,13 +125,8 @@ Agent ──ink_workspace 工具──────┘                           
 技能索引、不一定去加载。
 
 - 模板：`assets/AGENTS.template.md`（唯一来源）
-- 三个自动落盘点，全部幂等（靠 `<!-- ink:agents v2 -->` 标记判断，已有则不动）：
-  1. `GET /tree` 列工作区时，给每个顶层书目录补一份
-  2. `PUT /file` 写入时，按 `path.split('/')[0]` 找到书目录补一份
-  3. Agent 工具 `ink_workspace` 的 `write` / `list`，逻辑同上
-- 跳过 `.` / `_` 开头的目录（`_reference` 不写）
-- **标记字符串必须与模板一致**：模板里是 `ink:agents v2`、代码里查 `ink:agents v2` 时，
-  每轮都会认为「没有约定」而重复追加，书里就会出现两份同样的段落。
+- `POST /book`、`POST /chapter`、`PUT /file` 与 `ink_workspace write` 实际写入时调用 `ink_files.ensure_agents`。`GET /tree` 与 `list` 仅列目录。
+- 新书使用完整模板，旧书只在缺少 `<!-- ink:agents v2 -->` 标记时追加约定。自动写入跳过 `.`、`_` 开头的目录和全局参考库。
 
 ## 九、状态层：一章写完必须结算
 
@@ -148,7 +143,7 @@ Agent ──ink_workspace 工具──────┘                           
 | `追踪/文风.json` | `追踪/文风.md` | `POST /style` |
 | `追踪/卷摘要.json` | 并入 `前情提要.md` 顶部 | `POST /volume` |
 
-JSON 一律不出现在文件树里（`INTERNAL_FILES` 过滤）；`AGENTS.md` 保留可见，用户可改约定。
+文件树隐藏七个内部追踪 JSON 和 `AGENTS.md`。六份生成的 Markdown 只读，`追踪/上下文.md` 可由作者编辑。
 
 约定：
 
@@ -159,13 +154,12 @@ JSON 一律不出现在文件树里（`INTERNAL_FILES` 过滤）；`AGENTS.md` �
   连续 4 章同 mood（情绪单调）、连续 3 章无钩子（钩子缺失）。
 - 文风取样**每章取头尾各半**，避免只看到开头。
 - 改 `正文/` 自动归档旧版到 `正文/.versions/`（保留 30 个），`GET /versions` + `/version-diff` + `POST /restore` 提供入口。
-- JSON 只追加与状态流转，**不整体覆写**：防止用户在编辑器里同时改 md 时被静默覆盖。
+- 更新追踪表时通过 `ink_files.writing` 跨进程串行化，读取并合并最新状态，再原子写回有变化的文件。
 
 ## 十、已知限制
 
-- **辅助模型必须直连 provider。** 网关的 `/v1/chat/completions` 不认请求里的 `model`
-  （实测传什么都被记成默认模型），所以「辅助模型」走 `provider|model` 语法直连；
-  直连失败时回退网关默认，不让审校整体挂掉。
+- 显式选择的 `provider|model` 直接调用该服务，失败时提示重试。只有选择默认模型时才使用网关。分析发生在写锁外，审校与节奏落盘前再次核对所读正文版本。
+- 同号章节以路径区分审校和节奏记录。摘要、伏笔与卷范围仍按全书章号组织，建议连续编号。
+- 草稿保存在窗口内存，刷新和退出前需要保存。每个文件独立原子替换，多文件批量操作没有统一事务。
 - 依赖宿主内部 API（`window.hermesDesktop` 兜底、DOM 查询），Hermes 升级后可能需要跟着改。
-- 未做原子文件集提交（正文 + JSON + 投影一次落盘）：桌面端单用户，崩溃窗口极小。
 - 未做语义检索（需要 embedding 服务）；现有 `action="search"` 正则全库检索够用。

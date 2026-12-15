@@ -1,29 +1,6 @@
-// 辅助模型两级下拉的纯逻辑校验。
-// 镜像 desktop/plugin.js 中 auxProvider / auxModelChoices / pickAuxProvider 三段
-// （useMemo/useCallback 只做依赖缓存，逻辑本身是纯函数，这里原样复现）。
-// 跑法：node tests/aux-model-picker.test.mjs
+import { loadDesktop } from './desktop-loader.mjs'
 
-function derive(raw) {
-  const cut = raw.indexOf('|')
-  return cut < 0 ? [raw, ''] : [raw.slice(0, cut), raw.slice(cut + 1)]
-}
-
-function choices(auxModels, auxProvider) {
-  const entry = auxModels.find(item => item.id === auxProvider)
-  if (!entry) return []
-  const listed = Array.isArray(entry.models) ? entry.models : []
-  if (entry.model && !listed.includes(entry.model)) return [entry.model, ...listed]
-  return listed.length ? listed : (entry.model ? [entry.model] : [])
-}
-
-function pickProvider(auxModels, { auxProvider, auxModelName }, id) {
-  if (!id) return ''
-  const entry = auxModels.find(item => item.id === id)
-  const listed = (entry && Array.isArray(entry.models)) ? entry.models : []
-  const keep = id === auxProvider && listed.includes(auxModelName) ? auxModelName : ''
-  const model = keep || (entry && entry.model) || listed[0] || ''
-  return model ? id + '|' + model : ''
-}
+const { splitAux: derive, modelsFor: choices, nextAux: pickProvider } = loadDesktop()
 
 const NEW = [
   { id: 'sh', label: 'SH', model: 'deepseek-v4.1-flash-1017', models: ['deepseek-v4.1-flash-1017', 'glm-5.3', 'kimi-k3.1-pro'] },

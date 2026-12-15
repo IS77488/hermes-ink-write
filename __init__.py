@@ -1,25 +1,13 @@
-"""INK for Hermes — the writing workbench, ported from ink-dsh.
-
-The upstream project (zenstory-ai/ink-dsh) is a DSH plugin that adds four
-creative workbenches to the DSH web app. Its parts, and what they become here:
-
-    packages/dsh-plugin/src/index.ts          -> this file
-      context.skills.registerProvider(...)     -> ctx.register_skill(...) per bundled skill
-      registerWorkspaceRoute(...)              -> dashboard/plugin_api.py (/api/plugins/ink/*)
-      production / role tools                  -> the ink_workspace tool below
-    packages/dsh-plugin/src/client/index.tsx  -> desktop/plugin.js (pane + full page)
-
-The skills are bundled inside the plugin and stay read-only; the agent sees
-them as ``ink:<name>``. The workspace is plain markdown under
-``<Documents>/ink-workspaces/novel`` so the workbench
-pane, the agent and the user all edit the same files.
-"""
+"""Ink 长篇小说写作台。桌面插件与智能体共同读写同一份工作区。"""
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import logging
 import re
+from functools import cache, partial
+from itertools import zip_longest
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -27,17 +15,9 @@ logger = logging.getLogger(__name__)
 PLUGIN_DIR = Path(__file__).parent
 SKILLS_DIR = PLUGIN_DIR / "skills"
 WORKSPACES = ("novel", "reference")
-TEXT_SUFFIXES = {".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".csv"}
 
-# pack directory -> what it ships (the four upstream packs)
 PACKS = {
     "ink": "小说",
-}
-
-INTERNAL_FILES = {
-    "AGENTS.md",
-    "追踪/连续性.json", "追踪/章节摘要.json", "追踪/审校.json", "追踪/节奏.json",
-    "追踪/灵感.json", "追踪/文风.json", "追踪/卷摘要.json",
 }
 
 WORKSPACE_TOOL = {
@@ -45,10 +25,10 @@ WORKSPACE_TOOL = {
     "description": (
         "Read and write the INK writing workbench. The workbench page in Hermes Desktop "
         "shows the same files, so anything written here appears there immediately. "
-        "action='list' returns the file tree of the novel workspace; "
+        "action='list' returns the file tree (book-relative paths when book is supplied); "
         "action='read' returns one file; action='write' replaces a file's full content "
-        "(creates it when missing). "
-        "For WHOLE-BOOK work use action='search' (regex across every file, returns path:line) "
+        "(creates it when missing). Read first, then pass expected_revision from read when editing. "
+        "For WHOLE-BOOK work set book to the folder name and use action='search' (regex, returns path:line) "
         "then action='replace' with dry_run=true to preview a batch rewrite and dry_run=false "
         "to apply it. Use this instead of shell file edits when working on fiction, "
         "long-form Chinese novel projects. "
@@ -61,21 +41,24 @@ WORKSPACE_TOOL = {
         "properties": {
             "action": {"type": "string", "enum": ["list", "read", "write", "search", "replace", "track", "summary", "idea"]},
             "workspace": {"type": "string", "enum": list(WORKSPACES)},
-            "path": {"type": "string", "description": "File path inside the workspace, e.g. '大纲/第001章细纲.md'"},
+            "path": {"type": "string", "description": "Workspace-relative path, e.g. '书名/正文/第001章.md'. With book, '正文/第001章.md' also works."},
             "content": {"type": "string", "description": "Full new content, required for action='write'"},
+            "expected_revision": {"type": "string", "description": "For write: revision returned by read, or empty string for create only"},
             "pattern": {"type": "string", "description": "Python regex, required for 'search' and 'replace'"},
             "replacement": {"type": "string", "description": "Replacement text for 'replace' (backrefs \\1, \\2 supported)"},
-            "glob": {"type": "string", "description": "Restrict to files matching this glob, e.g. '正文/*.md' (default: every text file)"},
+            "glob": {"type": "string", "description": "e.g. '正文/*.md'. For novel replacements, 草稿/ and 参考/ require explicit folder names."},
             "dry_run": {"type": "boolean", "description": "For 'replace': true (default) previews, false writes"},
             "max_hits": {"type": "integer", "description": "Cap on returned matches (default 200)"},
-            "book": {"type": "string", "description": "Book folder name, e.g. '示例书·长夜灯' (required for 'track' and 'summary')"},
-            "kind": {"type": "string", "enum": ["foreshadow", "possession", "promise", "fact"],
-                     "description": "Ledger table for action='track'"},
+            "book": {"type": "string", "description": "Book folder. Required for track/summary/idea. Scopes search and replace to one book."},
+            "kind": {"type": "string", "enum": ["foreshadow", "possession", "promise", "fact", "plot", "scene", "dialogue", "twist"],
+                     "description": "track: foreshadow|possession|promise|fact; idea: plot|scene|dialogue|twist"},
+            "title": {"type": "string", "description": "Chapter title for summary"},
+            "note": {"type": "string", "description": "Optional note for idea"},
             "chapter": {"type": "integer", "description": "Chapter number for 'track'/'summary'"},
             "text": {"type": "string", "description": "Ledger entry text ('track') or chapter summary ('summary')"},
             "id": {"type": "string", "description": "Existing ledger id (e.g. 'F3') when closing it"},
             "status": {"type": "string",
-                       "description": "For 'track' with an id: resolved|dropped (foreshadow), lost (possession), fulfilled|broken (promise)"},
+                       "description": "For 'track' with an id: resolved|dropped (foreshadow), lost (possession), fulfilled|broken (promise); idea: used|dropped"},
             "owner": {"type": "string", "description": "possession owner"},
             "item": {"type": "string", "description": "possession item"},
             "maker": {"type": "string", "description": "promise maker"},
@@ -83,7 +66,6 @@ WORKSPACE_TOOL = {
             "plan": {"type": "string", "description": "foreshadow payoff plan, e.g. '第5-6章回收'"},
             "priority": {"type": "integer", "description": "Idea priority 1-5 (action='idea')"},
             "placed_chapter": {"type": "integer", "description": "Chapter this idea is meant for (action='idea')"},
-            "status": {"type": "string", "description": "For action='idea' with an id: used|dropped"},
         },
         "required": ["action"],
     },
@@ -104,186 +86,115 @@ def _base(workspace: str) -> Path:
 
 
 def _safe(base: Path, rel: str) -> Path:
-    rel = (rel or "").strip().lstrip("/\\")
-    if not rel:
-        raise ValueError("path is required")
-    target = (base / rel).resolve()
-    if base != target and base not in target.parents:
-        raise ValueError("path escapes the workspace")
-    return target
+    return _state_module().files.safe(base, rel)
 
 
-def _tree(base: Path, node: Path, depth: int = 0) -> list[dict]:
-    if depth > 5:
-        return []
-    out: list[dict] = []
-    try:
-        entries = sorted(node.iterdir(), key=lambda p: (p.is_file(), p.name.lower()))
-    except OSError:
-        return out
-    for entry in entries:
-        if entry.name.startswith("."):
-            continue
-        rel_path = entry.relative_to(base).as_posix()
-        tail = "/".join(rel_path.split("/")[-2:])
-        if tail in INTERNAL_FILES or entry.name in INTERNAL_FILES:
-            continue
-        if entry.is_dir():
-            out.append({"name": entry.name, "path": entry.relative_to(base).as_posix(),
-                        "dir": True, "children": _tree(base, entry, depth + 1)})
-        elif entry.suffix.lower() in TEXT_SUFFIXES:
-            out.append({"name": entry.name, "path": entry.relative_to(base).as_posix(), "dir": False})
-    return out
-
-
-def _iter_text_files(base: Path, glob_pat: str = ""):
-    """Every editable file under the workspace, optionally filtered by glob."""
-    import fnmatch
-
-    for path in base.rglob("*"):
-        if not path.is_file() or path.suffix.lower() not in TEXT_SUFFIXES:
-            continue
+def _iter_text_files(base: Path, glob_pat: str = "", book: str = "", *, replacing=False):
+    """遍历正在使用的稿件。书内 glob 和带书名前缀的旧写法都可用。"""
+    files = _state_module().files
+    root = _book_from_args(base, {"book": book}) if book else base
+    for path, _ in files.iter_text_files(root):
         rel = path.relative_to(base).as_posix()
-        if glob_pat and not (fnmatch.fnmatch(rel, glob_pat) or fnmatch.fnmatch(path.name, glob_pat)):
+        if files.is_managed(rel):
+            continue
+        if replacing and base.name == "novel":
+            parts = rel.split("/")
+            if len(parts) > 2 and parts[1] in {"草稿", "参考"} and parts[1] not in glob_pat.split("/")[:-1]:
+                continue
+        if glob_pat and not any(fnmatch.fnmatch(candidate, glob_pat) for candidate in
+                                (rel, path.relative_to(root).as_posix(), path.name)):
             continue
         yield path, rel
 
 
 def _search_or_replace(base: Path, action: str, args: dict) -> str:
-    """Whole-book work: find a pattern everywhere, or rewrite it everywhere."""
-    import re as _re
-
+    files = _state_module().files
     pattern = str(args.get("pattern") or "")
     if not pattern:
-        return json.dumps({"error": "pattern is required"}, ensure_ascii=False)
+        raise ValueError("pattern is required")
     try:
-        rx = _re.compile(pattern, _re.MULTILINE)
-    except _re.error as exc:
-        return json.dumps({"error": f"bad regex: {exc}"}, ensure_ascii=False)
+        rx = re.compile(pattern, re.MULTILINE)
+    except re.error as exc:
+        raise ValueError(f"bad regex: {exc}") from exc
 
-    glob_pat = str(args.get("glob") or "")
-    max_hits = int(args.get("max_hits") or 200)
-
+    glob_pat = str(args.get("glob") or "").replace("\\", "/")
+    book = str(args.get("book") or "").strip()
+    max_hits = max(1, int(args.get("max_hits") or 200))
+    if action == "replace" and base.name == "novel" and not book:
+        # 兼容旧工具使用完整「书名/正文/*.md」的请求，不能从通配符猜测书目。
+        parent, sep, _ = glob_pat.partition("/")
+        if sep and not any(ch in parent for ch in "*?[") and (base / parent).is_dir():
+            book = files.book_name(parent)
+        else:
+            raise ValueError("批量替换请指定 book 或带明确书名的 glob，例如 月港/正文/*.md")
+    candidates = _iter_text_files(base, glob_pat, book, replacing=action == "replace")
+    meta = {"pattern": pattern, "glob": glob_pat or "*", "book": book}
     if action == "search":
         matches: list[dict] = []
-        truncated = False
-        for path, rel in _iter_text_files(base, glob_pat):
+        for path, rel in candidates:
             try:
-                text = path.read_text(encoding="utf-8", errors="replace")
+                text = path.read_text(encoding="utf-8-sig", errors="replace")
             except OSError:
                 continue
+            line_no, cursor = 1, 0
             for found in rx.finditer(text):
-                line_no = text.count("\n", 0, found.start()) + 1
-                start = text.rfind("\n", 0, found.start()) + 1
+                if len(matches) == max_hits:
+                    return json.dumps({**meta, "hits": max_hits, "truncated": True,
+                                       "matches": matches}, ensure_ascii=False)
+                line_no += text.count("\n", cursor, found.start())
+                cursor = found.start()
+                start = text.rfind("\n", 0, cursor) + 1
                 end = text.find("\n", found.end())
                 snippet = text[start: end if end != -1 else len(text)]
                 matches.append({"path": rel, "line": line_no, "text": snippet.strip()[:200]})
-                if len(matches) >= max_hits:
-                    truncated = True
-                    break
-            if truncated:
-                break
-        return json.dumps({"pattern": pattern, "glob": glob_pat or "*", "hits": len(matches),
-                           "truncated": truncated, "matches": matches}, ensure_ascii=False)
+        return json.dumps({**meta, "hits": len(matches), "truncated": False,
+                           "matches": matches}, ensure_ascii=False)
 
     replacement = args.get("replacement")
     if not isinstance(replacement, str):
-        return json.dumps({"error": "replacement must be a string"}, ensure_ascii=False)
+        raise ValueError("replacement must be a string")
     dry_run = args.get("dry_run", True) is not False
-
-    changed: list[dict] = []
-    for path, rel in _iter_text_files(base, glob_pat):
+    changed, skipped = [], []
+    for path, rel in candidates:
         try:
-            text = path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
+            raw = path.read_bytes()
+            text = files.decode(raw)
+        except (OSError, UnicodeError) as exc:
+            skipped.append({"path": rel, "reason": str(exc)})
             continue
         new_text, count = rx.subn(replacement, text)
         if count == 0 or new_text == text:
             continue
         preview = []
-        for before, after in zip(text.splitlines(), new_text.splitlines()):
+        for before, after in zip_longest(text.splitlines(), new_text.splitlines(), fillvalue=""):
             if before != after:
                 preview.append({"before": before[:160], "after": after[:160]})
                 if len(preview) >= 3:
                     break
-        changed.append({"path": rel, "hits": count, "preview": preview})
+        row = {"path": rel, "hits": count, "preview": preview}
         if not dry_run:
-            path.write_text(new_text, encoding="utf-8")
-
-    return json.dumps({"pattern": pattern, "replacement": replacement, "glob": glob_pat or "*",
-                       "dry_run": dry_run, "applied": not dry_run,
+            try:
+                saved = files.save_text(path, new_text, archive=files.is_prose(rel),
+                                        expected=files.revision(raw))
+            except (OSError, ValueError) as exc:
+                skipped.append({"path": rel, "reason": str(exc)})
+                continue
+            row["archived"] = saved["archived"]
+        changed.append(row)
+    return json.dumps({**meta, "replacement": replacement, "dry_run": dry_run, "applied": not dry_run,
                        "files_changed": len(changed), "hits": sum(c["hits"] for c in changed),
-                       "files": changed}, ensure_ascii=False)
+                       "files": changed, "skipped": skipped}, ensure_ascii=False)
 
 
-def _agents_template() -> str:
-    path = Path(__file__).resolve().parent / "assets" / "AGENTS.template.md"
-    try:
-        return path.read_text(encoding="utf-8")
-    except OSError:
-        return "# INK 写作工作区\n\n长篇续写先 `skill_view` 加载 `ink:story-long-write`。\n"
-
-
-AGENTS_MARKER = "<!-- ink:agents v2 -->"
-
-AGENTS_APPEND = """
-
-<!-- ink:agents v2 -->
-## 状态层约定（自动追加，原有内容不受影响）
-动笔前按顺序读：`追踪/连续性.md` → `追踪/前情提要.md` → `追踪/文风.md` → `追踪/灵感.md` → 本章细纲。
-`追踪/连续性.md` 里的「⚠ 既定事实」绝对不能违反，也不能省略。
-
-写完一章必须结算（否则下一章会忘）：
-1. 记账：`ink_workspace action="track" workspace="novel" book="<书名>" chapter=N kind="foreshadow|possession|promise|fact" text="..."`。
-2. 收尾：`action="track" ... kind="foreshadow" id="F3" status="resolved"`。
-3. 本章摘要：`action="summary" ... chapter=N title="章标题" text="..."`（150–250 字，只写发生了什么）。
-4. 有灵感就记：`action="idea" ... text="..." kind="plot|scene|dialogue|twist" priority=1-5`。
-"""
-
-
-def _ensure_book_agents(base: Path, target: Path) -> None:
-    """新书写第一笔时给书目录补 AGENTS.md；老版本按标记追加约定，不覆盖用户原文。"""
-    try:
-        rel = target.resolve().relative_to(base.resolve())
-    except ValueError:
-        return
-    if not rel.parts:
-        return
-    book = base / rel.parts[0]
-    if not book.is_dir() or book.name.startswith((".", "_")):
-        return
-    agents = book / "AGENTS.md"
-    if not agents.exists():
-        agents.write_text(_agents_template(), encoding="utf-8")
-        return
-    try:
-        text = agents.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return
-    if AGENTS_MARKER in text:
-        return
-    try:
-        with agents.open("a", encoding="utf-8") as handle:
-            handle.write(AGENTS_APPEND)
-    except OSError:
-        pass
-
-
-_STATE_MODULE = None
-
-
+@cache
 def _state_module():
-    """ink_state.py（纯标准库）按路径载入并缓存。"""
-    global _STATE_MODULE
-    if _STATE_MODULE is not None:
-        return _STATE_MODULE
+    """按文件路径加载，兼容 Hermes 的独立插件加载器。"""
     import importlib.util
 
     path = Path(__file__).resolve().parent / "ink_state.py"
     spec = importlib.util.spec_from_file_location("ink_state_state", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    _STATE_MODULE = module
     return module
 
 
@@ -295,105 +206,85 @@ def _book_from_args(base: Path, args: dict) -> Path:
             book = rel.split("/")[0]
     if not book:
         raise ValueError("book is required, e.g. '示例书·长夜灯'")
-    folder = _safe(base, book)
+    folder = _safe(base, _state_module().files.book_name(book))
     if not folder.is_dir():
         raise ValueError(f"no such book: {book}")
     return folder
 
 
-def _idea_action(base: Path, args: dict) -> str:
-    state = _state_module()
-    folder = _book_from_args(base, args)
-    idea_id = str(args.get("id") or "").strip()
-    if idea_id and args.get("status"):
-        entry = state.set_idea_status(folder, idea_id, str(args["status"]),
-                                      int(args.get("chapter") or 0))
-    else:
-        entry = state.add_idea(folder, str(args.get("text") or ""),
-                               kind=str(args.get("kind") or "scene"),
-                               priority=int(args.get("priority") or 3),
-                               placed_chapter=int(args.get("placed_chapter") or 0),
-                               note=str(args.get("note") or ""))
-    state.write_projections(folder)
-    return json.dumps({"ok": True, "idea": entry}, ensure_ascii=False)
+def _session_book(get_cwd) -> str:
+    """只从宿主当前会话选择书目，避免把最近修改的另一本书带进本轮。"""
+    if not callable(get_cwd):
+        return ""
+    try:
+        cwd = get_cwd()
+        if cwd:
+            rel = Path(cwd).resolve().relative_to(_novel_root().resolve())
+            if rel.parts and not rel.parts[0].startswith("."):
+                return rel.parts[0]
+    except Exception:  # 宿主旧版或当前没有活动会话
+        pass
+    return ""
 
 
-def _track_or_summary(base: Path, action: str, args: dict) -> str:
-    state = _state_module()
-    folder = _book_from_args(base, args)
-    chapter = int(args.get("chapter") or 0)
-    if chapter <= 0:
-        raise ValueError("chapter must be a positive integer")
-    if action == "track":
-        continuity = state.load_continuity(folder)
-        if args.get("id") and args.get("status"):
-            entry = state.set_status(continuity, str(args.get("kind") or ""), str(args["id"]),
-                                     str(args["status"]), chapter)
-        else:
-            entry = state.add_item(continuity, str(args.get("kind") or ""), str(args.get("text") or ""),
-                                   chapter, owner=args.get("owner"), item=args.get("item"),
-                                   maker=args.get("maker"), to=args.get("to"), plan=args.get("plan"))
-        state.save_continuity(folder, continuity)
-    else:
-        summaries = state.load_summaries(folder)
-        entry = state.upsert_summary(summaries, chapter, str(args.get("title") or ""),
-                                     str(args.get("text") or ""))
-        state.save_summaries(folder, summaries)
-    rendered = state.write_projections(folder)
-    return json.dumps({"ok": True, "book": folder.name, "entry": entry, **rendered}, ensure_ascii=False)
-
-
-def ink_workspace(args: dict, **kwargs) -> str:
-    """Tool handler: list / read / write files in the workbench."""
+def ink_workspace(args: dict, *, get_cwd=None, **kwargs) -> str:
+    """Tool handler. All outcomes, including errors, are JSON strings."""
     try:
         action = str(args.get("action") or "").strip()
         workspace = str(args.get("workspace") or "novel").strip()
         base = _base(workspace)
-
+        state = _state_module()
+        files = state.files
+        active = _session_book(get_cwd) if workspace == "novel" else ""
+        if active and action != "list" and not args.get("book"):
+            args = {**args, "book": active}
         if action in ("search", "replace"):
             return _search_or_replace(base, action, args)
 
-        if action in ("track", "summary"):
-            return _track_or_summary(base, action, args)
-
-        if action == "idea":
-            return _idea_action(base, args)
+        if action in ("track", "summary", "idea"):
+            folder = _book_from_args(base, args)
+            return json.dumps(state.record(folder, action, args), ensure_ascii=False)
 
         if action == "list":
-            try:
-                for entry in base.iterdir():
-                    if entry.is_dir():
-                        _ensure_book_agents(base, entry)
-            except OSError:
-                pass
+            book = str(args.get("book") or "").strip()
+            if book:
+                folder = _book_from_args(base, args)
+                entries = files.tree(folder)
+                base = folder
+            else:
+                entries = files.tree(base)
             return json.dumps({"workspace": workspace, "root": str(base),
-                               "entries": _tree(base, base)}, ensure_ascii=False)
+                               "entries": entries}, ensure_ascii=False)
 
-        rel = str(args.get("path") or "")
+        rel = str(args.get("path") or "").strip().replace("\\", "/").lstrip("/")
+        if args.get("book") and rel:
+            book = files.book_name(args["book"])
+            head = rel.partition("/")[0]
+            if head != book:
+                rel = f"{book}/{rel}"
         target = _safe(base, rel)
-
+        if args.get("book") and rel and _safe(base, book) not in target.parents:
+            raise ValueError("路径与所选书目不一致")
+        rel = target.relative_to(base).as_posix()
         if action == "read":
             if not target.is_file():
-                return json.dumps({"error": f"no such file: {rel}"}, ensure_ascii=False)
-            return json.dumps({"workspace": workspace, "path": rel,
-                               "content": target.read_text(encoding="utf-8", errors="replace")},
-                              ensure_ascii=False)
+                raise ValueError(f"no such file: {rel}")
+            data = target.read_bytes()
+            return json.dumps({"workspace": workspace, "path": rel, "revision": files.revision(data),
+                               "content": files.decode(data)}, ensure_ascii=False)
 
         if action == "write":
             content = args.get("content")
             if not isinstance(content, str):
-                return json.dumps({"error": "content must be a string"}, ensure_ascii=False)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            archived = ""
-            if "正文" in rel.replace("\\", "/").split("/")[:-1] and target.is_file():
-                try:
-                    archived = _state_module().archive_version(target)
-                except Exception:  # noqa: BLE001 — 归档失败不挡保存
-                    archived = ""
-            target.write_text(content, encoding="utf-8")
-            _ensure_book_agents(base, target)
-            return json.dumps({"ok": True, "workspace": workspace, "path": rel, "archived": archived,
-                               "bytes": target.stat().st_size}, ensure_ascii=False)
+                raise ValueError("content must be a string")
+            if files.is_managed(rel) or files.ARCHIVE_DIR in rel.split("/"):
+                raise ValueError("追踪表、自动生成的投影和历史版本只读，请用 track、summary、idea 或对应面板更新")
+            result = files.save_text(target, content, archive=files.is_prose(rel),
+                                     expected=args.get("expected_revision"))
+            if workspace == "novel" and result["changed"]:
+                files.ensure_agents(base, target)
+            return json.dumps({"ok": True, "workspace": workspace, "path": rel, **result,
+                               "bytes": result["size"], "chars": files.han_count(content)}, ensure_ascii=False)
 
         return json.dumps({"error": f"unknown action {action!r}"}, ensure_ascii=False)
     except Exception as exc:  # noqa: BLE001 — a tool must never raise
@@ -401,7 +292,7 @@ def ink_workspace(args: dict, **kwargs) -> str:
 
 
 def _register_skills(ctx) -> int:
-    """Bundle the four upstream skill packs as read-only ``ink:<name>`` skills."""
+    """Bundle registered skill packs as read-only ``ink:<name>`` skills."""
     count = 0
     for pack in PACKS:
         pack_dir = SKILLS_DIR / pack
@@ -452,124 +343,89 @@ def _novel_root() -> Path:
     return _root() / "novel"
 
 
-def _book_with_tracking() -> Path | None:
-    """The most recently touched book that keeps a 追踪/上下文.md."""
-    root = _novel_root()
-    if not root.is_dir():
-        return None
-    books = [p for p in root.iterdir() if p.is_dir() and (p / "追踪" / "上下文.md").is_file()]
-    if not books:
-        return None
-    return max(books, key=lambda p: (p / "追踪" / "上下文.md").stat().st_mtime)
-
-
-def _continuity_context() -> str:
-    book = _book_with_tracking()
-    if book is None:
-        return ""
+def _continuity_context(book: Path) -> str:
+    file = book / "追踪" / "上下文.md"
     try:
-        text = (book / "追踪" / "上下文.md").read_text(encoding="utf-8", errors="replace")
+        with file.open(encoding="utf-8-sig", errors="replace") as handle:
+            text = handle.read(_TRACKING_LIMIT)
     except OSError:
         return ""
-    chapters = sorted((book / "正文").glob("*.md")) if (book / "正文").is_dir() else []
+    chapters = _state_module()._chapter_files(book)
     tail = "、".join(chapter.stem for chapter in chapters[-3:]) or "（还没有正文）"
-    return (
-        f"[ink 连续性上下文] 当前书：{book.name}\n"
-        f"最近章节：{tail}\n"
-        "写新章或改旧章前先对齐这里的设定；写完正文后更新 追踪/上下文.md。\n\n"
-        + text[:_TRACKING_LIMIT]
-    )
+    return f"[ink 连续性上下文] 当前书：{book.name}\n最近章节：{tail}\n\n{text}"
 
 
-def _pre_llm_call(session_id: str = "", user_message: str = "", **kwargs):
-    """Inject the book's continuity context only when the turn is about writing."""
-    parts: list[str] = []
-    pending = _pending_tracking.pop(session_id, None)
+def _pre_llm_call(session_id: str = "", user_message: str = "", task_id: str = "", *, get_cwd=None, **kwargs):
+    """只给写作会话注入它的书。没有可靠的书名时不猜，素材库也不会混入其他书的上下文。"""
+    session = session_id or task_id
+    pending = _pending_tracking.pop(session, None) if session else None
+    active = _session_book(get_cwd)
+    if pending and active and pending.partition("/")[0] != active:
+        pending = None
+    book_name = active or (pending.partition("/")[0] if pending else "")
+    if not book_name:
+        return None
+    book = _novel_root() / book_name
+    parts = [f"[ink 写作台] 当前书：{book_name}。用 ink_workspace 读写，路径以「{book_name}/」开头。"]
     if pending:
-        parts.append(
-            f"[ink] 上一轮改动了 {pending}；请同步更新 追踪/上下文.md"
-            "（当前剧情位置、尚未公开的信息、伏笔状态）。"
-        )
-    if pending or _TRACKING_TRIGGER.search(user_message or ""):
-        context = _continuity_context()
+        parts.append(f"上一轮改动了 {pending}，请核对连续性账本和章节摘要。")
+    if pending or _TRACKING_TRIGGER.search(str(user_message or "")):
+        context = _continuity_context(book)
         if context:
             parts.append(context)
-    return {"context": "\n\n".join(parts)} if parts else None
+    boards = _state_module().boards
+    try:
+        notes = boards.context(boards.boards(boards.directory(boards.hermes_home()), book_name))
+        if notes:
+            parts.append("写作参考（来自白板的设定和便签）\n" + notes)
+    except Exception:
+        logger.debug("ink: whiteboard unavailable", exc_info=True)
+    return {"context": "\n\n".join(parts)}
 
 
 def _note_board(book: str, text: str) -> None:
-    """写完正文就往这本书的白板记一条：直接投一条 kind=edit 的 inbox 消息。
-
-    自包含实现（只依赖 json/时间/文件系统），白板没装、或板名里没有书名就静默跳过——
-    白板是可选扩展，任何问题都不该影响写作。
-    """
+    boards = _state_module().boards
     try:
-        import os
-        import time
-        import uuid
+        boards.note(boards.directory(boards.hermes_home()), book, text)
+    except Exception:
+        logger.debug("ink: whiteboard unavailable", exc_info=True)
 
-        home = Path(os.environ.get("HERMES_HOME") or (Path.home() / "AppData" / "Local" / "hermes"))
-        profile = (os.environ.get("HERMES_PROFILE") or "").strip()
-        places = []
-        if profile:
-            places.append(home / "profiles" / profile / "plugin-data" / "whiteboard" / "boards")
-        places.append(home / "plugin-data" / "whiteboard" / "boards")
-        places.extend(sorted(home.glob("profiles/*/plugin-data/whiteboard/boards")))
-        folder = next((p for p in places if p.is_dir()), None)
-        if folder is None:
-            return
 
-        key = (book or "").strip().lower()
-        pick = None
-        for path in sorted(folder.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
-            try:
-                raw = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
-            if not isinstance(raw, dict) or not raw.get("id"):
-                continue
-            if key and key in str(raw.get("name") or "").lower():
-                pick = raw
-                break
-        if pick is None:
-            return
-        titles = [str(s.get("title") or "") for s in (pick.get("sections") or []) if isinstance(s, dict)]
-        if not titles:
-            return
-
-        inbox = folder.parent / "inbox"
-        inbox.mkdir(parents=True, exist_ok=True)
-        entry = {
-            "id": f"w{uuid.uuid4().hex[:12]}", "kind": "edit", "at": time.time(),
-            "board": pick.get("id"), "notes": [{"section": titles[-1], "text": " ".join(text.split())[:280]}],
-            "items": [], "links": [], "move": [], "remove": [], "name": None,
-        }
-        (inbox / f"{entry['id']}.json").write_text(json.dumps(entry, ensure_ascii=False), encoding="utf-8")
-    except Exception:  # noqa: BLE001
+def _post_tool_call(tool_name: str = "", args=None, result=None, task_id: str = "",
+                    session_id: str = "", **kwargs):
+    """使用写入结果里的规范路径。失败、未变动、素材写入都不生成进度。"""
+    if tool_name != "ink_workspace" or not isinstance(args, dict) or args.get("action") != "write":
         return
-
-
-def _post_tool_call(tool_name: str = "", args=None, result=None, task_id: str = "", **kwargs):
-    """Remember prose writes so the next turn can remind about the tracking files."""
-    if tool_name != "ink_workspace" or not isinstance(args, dict):
-        return None
-    if str(args.get("action")) != "write":
-        return None
-    path = str(args.get("path") or "")
-    if path.startswith("正文/"):
-        _pending_tracking[task_id or ""] = path
-        parts = path.replace("\\", "/").split("/")
-        if len(parts) >= 2:
-            _note_board(parts[0], f"已写 {parts[-1].rsplit('.', 1)[0]}")
-    return None
+    try:
+        saved = json.loads(result) if isinstance(result, str) else result
+    except ValueError:
+        return
+    if not isinstance(saved, dict) or not saved.get("ok") or not saved.get("changed", True):
+        return
+    if (saved.get("workspace") or args.get("workspace") or "novel") != "novel":
+        return
+    path = str(saved.get("path") or args.get("path") or "").replace("\\", "/")
+    parts = path.split("/")
+    if len(parts) < 3 or parts[1] != "正文" or not path.lower().endswith(".md"):
+        return
+    session = session_id or task_id
+    if session:
+        if len(_pending_tracking) >= 256:
+            _pending_tracking.pop(next(iter(_pending_tracking)), None)
+        _pending_tracking[session] = path
+    chars = saved.get("chars")
+    if chars is None:
+        chars = _state_module().files.han_count(str(args.get("content") or ""))
+    _note_board(parts[0], f"已写 {Path(path).stem} · {chars} 字")
 
 
 def register(ctx):
-    """Wire the four packs, the workspace tool, the slash commands and the hooks."""
+    """注册小说技能、工作区工具和写作钩子。"""
     skills = _register_skills(ctx)
-    ctx.register_tool(name="ink_workspace", toolset="ink_state",
-                      schema=WORKSPACE_TOOL, handler=ink_workspace)
-    ctx.register_hook("pre_llm_call", _pre_llm_call)
+    get_cwd = getattr(ctx, "session_cwd", None)
+    ctx.register_tool(name="ink_workspace", toolset="ink_state", schema=WORKSPACE_TOOL,
+                      handler=partial(ink_workspace, get_cwd=get_cwd))
+    ctx.register_hook("pre_llm_call", partial(_pre_llm_call, get_cwd=get_cwd))
     ctx.register_hook("post_tool_call", _post_tool_call)
-    ctx.register_command("story", _command_handler("novel"), description="打开小说工作区并加载 Oh Story 技能", args_hint="<要做什么>")
-    logger.info("ink: %d bundled skills, 1 tool, 4 commands", skills)
+    ctx.register_command("story", _command_handler("novel"), description="打开小说工作区并加载 Ink 写作技能", args_hint="<要做什么>")
+    logger.info("ink: %d bundled skills, 1 tool, 1 command", skills)
