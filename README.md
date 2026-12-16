@@ -4,7 +4,7 @@
 
 Ink 是 [Hermes Agent](https://github.com/NousResearch/hermes-agent) 桌面端的长篇小说写作插件。左侧管理书目、章节与素材，中间编辑 Markdown，右侧与 Hermes 对话。写完一章后，用连续性账本和摘要记录发生了什么，方便下一章接着写。
 
-**0.9.5-rc.2 本地候选版** · 插件 ID `ink` · MIT · [给 Hermes 的使用说明](docs/hermes-guide.md) · [更新记录](CHANGELOG.md)
+**0.9.5** · 插件 ID `ink` · MIT · [给 Hermes 的使用说明](docs/hermes-guide.md) · [更新记录](CHANGELOG.md)
 
 ### 第一次试写
 
@@ -40,7 +40,7 @@ Ink 是 [Hermes Agent](https://github.com/NousResearch/hermes-agent) 桌面端�
 
 ## 安装
 
-需要 Hermes ≥ 0.23.6。本地候选版按[离线测试说明](docs/hermes-guide.md)加载。下列命令用于从 GitHub 全新安装远端版本，已有安装时先备份插件、保存草稿并安排重启。
+需要 Hermes ≥ 0.23.6。离线安装包按[离线测试说明](docs/hermes-guide.md)加载。下列命令用于从 GitHub 全新安装远端版本，已有安装时先备份插件、保存草稿并安排重启。
 
 ```bash
 git clone https://github.com/IS77488/hermes-ink-write.git "$HOME/.hermes/plugins/ink"
