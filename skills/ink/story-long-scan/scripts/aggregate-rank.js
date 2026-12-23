@@ -168,7 +168,7 @@ const HEADER_RE = /^-\s*([^：:]+)[：:]\s*(.*)$/;
 const CAP_RE = /^-\s*每题材上限\s*[≈约：:]?\s*(\d+)/;
 
 function parseRankFile(filePath) {
-  const text = fs.readFileSync(filePath, "utf8").replace(/^﻿/, "");
+  const text = fs.readFileSync(filePath, "utf8").replace(/^\uFEFF/, "");
   const lines = text.split(/\r?\n/);
   const firstHeading = lines.find((line) => /^#\s/.test(line));
   const tm = firstHeading ? firstHeading.match(TITLE_RE) : null;

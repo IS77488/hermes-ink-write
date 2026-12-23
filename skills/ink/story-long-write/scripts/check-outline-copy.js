@@ -47,7 +47,7 @@ function readTextFile(p) {
   try {
     const stat = fs.statSync(p)
     if (!stat.isFile()) return { ok: false, reason: '不是普通文件' }
-    return { ok: true, text: fs.readFileSync(p, 'utf8').replace(/^﻿/, '') }
+    return { ok: true, text: fs.readFileSync(p, 'utf8').replace(/^\uFEFF/, '') }
   } catch (error) {
     if (error && error.code === 'ENOENT') return { ok: false, reason: '不存在' }
     if (error && error.code) return { ok: false, reason: `无法读取（${error.code}）` }

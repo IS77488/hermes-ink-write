@@ -320,7 +320,7 @@ function scrapeRank(port, rankTypeId, channelId) {
           }
           const meta = seg.filter(Boolean).join(" · ");
           if (meta) lines.push(`*${meta}*`);
-          if (b.novelid) lines.push(`[作品页](https://www.jjwxc.net/onebook.php?novelid=${b.novelid})`);
+          if (b.novelid) lines.push(`[作品页](https://www.jjwxc.net/onebook.php?novelid=` + b.novelid + `)`);
           lines.push("");
         } catch (bookErr) {
           console.error(`[jjwxc] ${rt.label} ${ch.name} 第${i + 1}条处理出错: ${bookErr.message}`);

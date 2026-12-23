@@ -1066,7 +1066,7 @@ def _normalize_reference_bindings(value: object) -> list[dict[str, Any]]:
 
 
 _FENCE_OPEN_RE = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})([^\r\n]*)\r?$", re.MULTILINE)
-_INLINE_CODE_RE = re.compile(r"(?<!`)(`+)(?!`)([^\r\n]*?)(?<!`)\1(?!`)")
+_INLINE_CODE_RE = re.compile(r"(?<!\x60)(\x60+)(?!\x60)([^\r\n]*?)(?<!\x60)\1(?!\x60)")
 _COPYABLE_BLOCK_RE = re.compile(
     r"^###[ \t\u3000]+(?:可复制提示词|首帧提示词|尾帧提示词)[ \t\u3000]*\r?$",
     re.MULTILINE,

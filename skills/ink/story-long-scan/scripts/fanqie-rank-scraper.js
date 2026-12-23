@@ -428,7 +428,7 @@ function scrapeChannel(ch, type) {
         if (info.tags) bodyLines.push(`**标签：** ${info.tags}`);
         bodyLines.push(`**最新更新：** ${info.lastChapterTitle || b.lastChapterTitle || "未知"}`);
         bodyLines.push(`**bookId：** ${b.bookId}`);
-        bodyLines.push(`[作品页](https://fanqienovel.com/page/${b.bookId})`);
+        bodyLines.push(`[作品页](https://fanqienovel.com/page/` + b.bookId + `)`);
         const desc = cleanDesc(info.desc);
         if (desc) {
           bodyLines.push("");
@@ -560,7 +560,7 @@ function scrapeLibrary(ch) {
     if (info.tags) body.push(`**标签：** ${info.tags}`);
     body.push(`**最新更新：** ${info.lastChapterTitle || "未知"}`);
     body.push(`**bookId：** ${id}`);
-    body.push(`[作品页](https://fanqienovel.com/page/${id})`);
+    body.push(`[作品页](https://fanqienovel.com/page/` + id + `)`);
     const desc = cleanDesc(info.desc);
     if (desc) body.push("", "**简介**", "", desc);
     body.push("");

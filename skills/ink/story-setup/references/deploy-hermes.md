@@ -7,13 +7,13 @@
 | Source path | Target path | Owner class | Merge mode | Validation check |
 |-------------|-------------|-------------|------------|------------------|
 | `skills/{browser-cdp,story*}/` | 全局 `$HERMES_HOME/skills/oh-story/` | 全局安装，story-setup 不管理 | 整包覆盖 | 14 个 `SKILL.md` 存在 |
-| `skills/story-setup/references/generic/AGENTS.md.tmpl` | `<项目>/AGENTS.md` | user+managed | managed block merge | 含通用 story 路由段 |
+| `skills/story-setup/references/generic/AGENTS.md.tmpl` | `项目根目录/AGENTS.md` | user+managed | managed block merge | 含通用 story 路由段 |
 | `skills/story-setup/references/templates/agents/*.md` | 不落地 | — | — | 子代理按需读取 |
 
 ## 算法
 
 1. 核对全局技能：`ls $HERMES_HOME/skills/oh-story | wc -l` 应为 14；缺则提示重新安装技能包，不在项目里补副本。
-2. 可选：按 generic 的管理块合并规则写 `<项目>/AGENTS.md`，让 Hermes 在该项目内优先按 story 路由；作者不要求时跳过。
+2. 可选：按 generic 的管理块合并规则写 `项目根目录/AGENTS.md`，让 Hermes 在该项目内优先按 story 路由；作者不要求时跳过。
 3. 不写 hooks、不生成 agent 文件。`.story-deployed` 里 `target_cli` 记 `generic`（Hermes 无专属值），`agents_version` 记当前包版本号。
 4. 报告里说明：Hermes 没有 `/story` 斜杠命令，靠 skill 描述自动路由，也可直接点名技能。
 

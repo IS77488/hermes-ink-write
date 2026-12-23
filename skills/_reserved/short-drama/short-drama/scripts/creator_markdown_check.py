@@ -479,7 +479,7 @@ def _scan_html_comments(
             line_end = text.find("\n", token.end())
             if line_end == -1:
                 line_end = length
-            close_tick_re = re.compile(rf"(?<!`){'`' * run_len}(?!`)")
+            close_tick_re = re.compile(rf"(?<!\x60){'`' * run_len}(?!\x60)")
             close_tick = close_tick_re.search(text, token.end(), line_end)
             if close_tick is not None:
                 out.append(text[pos : close_tick.end()])

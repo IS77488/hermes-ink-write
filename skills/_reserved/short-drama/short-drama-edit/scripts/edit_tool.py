@@ -32,6 +32,7 @@ import unicodedata
 from pathlib import Path
 from typing import Any, Callable, Iterable, NamedTuple, Optional, Sequence, Union
 
+_SQ_ESCAPE = "'\\''"
 MINIMUM_PYTHON = (3, 9)
 if sys.version_info < MINIMUM_PYTHON:
     raise SystemExit(
@@ -116,7 +117,7 @@ UNUSED_LINE = re.compile(
     r"[ \t　]*(.*)$"
 )
 _FENCE_OPEN_RE = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})([^\r\n]*)\r?$", re.MULTILINE)
-_INLINE_CODE_RE = re.compile(r"(?<!`)(`+)(?!`)([^\r\n]*?)(?<!`)\1(?!`)")
+_INLINE_CODE_RE = re.compile(r"(?<!\x60)(\x60+)(?!\x60)([^\r\n]*?)(?<!\x60)\1(?!\x60)")
 _COPYABLE_BLOCK_RE = re.compile(
     r"^###[ \t\u3000]+(?:可复制提示词|首帧提示词|尾帧提示词)[ \t\u3000]*\r?$",
     re.MULTILINE,
@@ -2998,7 +2999,7 @@ def render(
         listing = Path(scratch) / "segments.txt"
         listing.write_text(
             "".join(
-                f"file '{segment.as_posix().replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'\n"
+                f"file '{segment.as_posix().replace(chr(39), _SQ_ESCAPE)}'\n"
                 for segment in segments
             ),
             encoding="utf-8",
@@ -3024,7 +3025,7 @@ def render(
             pieces.append(piece)
         sound_listing.write_text(
             "".join(
-                f"file '{piece.as_posix().replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'\n"
+                f"file '{piece.as_posix().replace(chr(39), _SQ_ESCAPE)}'\n"
                 for piece in pieces
             ),
             encoding="utf-8",
