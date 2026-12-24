@@ -89,13 +89,13 @@ def _editable(base: Path, path: str) -> Path:
 
 
 def _rel(base: Path, path: Path) -> str:
-    return path.resolve().relative_to(base.resolve()).as_posix()
+    return files.canonical(path).relative_to(files.canonical(base)).as_posix()
 
 
 def _book_of(path: Path, base: Path) -> Path | None:
     """`<book>/...` → the book dir; a bare top-level dir is itself."""
     try:
-        rel = path.resolve().relative_to(base.resolve())
+        rel = files.canonical(path).relative_to(files.canonical(base))
     except ValueError:
         return None
     if not rel.parts:

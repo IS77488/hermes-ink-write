@@ -210,3 +210,24 @@ def test_cross_book_path_rejected_instead_of_nested(desk):
 
 def test_han_count_covers_cjk_unified_tail(desk):
     assert desk.files.han_count("测试\u9fff") == 3
+
+
+def test_windows_extended_path_prefix_is_normalized(desk, monkeypatch):
+    target = desk.book / "正文/第001章.md"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("雾", encoding="utf-8")
+    real_resolve = Path.resolve
+
+    def flaky_resolve(self, strict=False):
+        resolved = real_resolve(self, strict=strict)
+        if self == target:
+            return Path("\\\\?\\" + str(resolved))
+        return resolved
+
+    if os.name == "nt":
+        monkeypatch.setattr(Path, "resolve", flaky_resolve)
+        assert desk.api._rel(desk.book, target) == "正文/第001章.md"
+        assert desk.files.safe(desk.book, "正文/第001章.md") == real_resolve(target)
+    else:
+        assert desk.files.canonical(target) == real_resolve(target)
+        assert desk.api._rel(desk.book, target) == "正文/第001章.md"

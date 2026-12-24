@@ -49,12 +49,24 @@ def book_name(value: str) -> str:
     return name
 
 
+def canonical(path: Path) -> Path:
+    """规范化路径；Windows 并发解析偶发保留 \\\\?\\ 前缀时统一剥离，避免 relative_to 失配。"""
+    resolved = path.resolve()
+    if os.name == "nt":
+        text = str(resolved)
+        if text.startswith("\\\\?\\UNC\\"):
+            return Path("\\\\" + text[8:])
+        if text.startswith("\\\\?\\"):
+            return Path(text[4:])
+    return resolved
+
+
 def safe(base: Path, rel: str) -> Path:
     rel = str(rel or "").strip().replace("\\", "/").lstrip("/")
     if not rel:
         raise ValueError("path is required")
-    root = base.resolve()
-    target = (root / rel).resolve()
+    root = canonical(base)
+    target = canonical(root / rel)
     if root not in target.parents:
         raise ValueError("path escapes the workspace or names the workspace itself")
     return target
@@ -232,7 +244,7 @@ AGENTS_MARKER = "<!-- ink:agents v2 -->"
 def ensure_agents(base: Path, target: Path) -> None:
     """只在写入当前书时补充约定。打开目录不写文件，说明不可写也不影响已经保存的稿件。"""
     try:
-        rel = target.relative_to(base.resolve())
+        rel = canonical(target).relative_to(canonical(base))
         if len(rel.parts) < 2 or rel.parts[0].startswith((".", "_")):
             return
         book = base / rel.parts[0]

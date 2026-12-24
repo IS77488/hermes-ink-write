@@ -81,7 +81,7 @@ def _base(workspace: str) -> Path:
     if workspace not in WORKSPACES:
         raise ValueError(f"unknown workspace {workspace!r}; use one of {list(WORKSPACES)}")
     # 参考库是拆解素材的落点：<Documents>/ink-workspaces/_reference/
-    base = (_root() / ("_reference" if workspace == "reference" else workspace)).resolve()
+    base = _state_module().files.canonical(_root() / ("_reference" if workspace == "reference" else workspace))
     base.mkdir(parents=True, exist_ok=True)
     return base
 
@@ -233,7 +233,8 @@ def _session_book(get_cwd) -> str:
     try:
         cwd = get_cwd()
         if cwd:
-            rel = Path(cwd).resolve().relative_to(_novel_root().resolve())
+            files = _state_module().files
+            rel = files.canonical(Path(cwd)).relative_to(files.canonical(_novel_root()))
             if rel.parts and not rel.parts[0].startswith("."):
                 return rel.parts[0]
     except Exception:  # 宿主旧版或当前没有活动会话
