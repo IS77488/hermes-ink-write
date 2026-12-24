@@ -1,5 +1,5 @@
 name: ink
-version: "0.9.5"
+version: "0.9.6"
 description: "Ink：长篇小说写作台。文件树 + 编辑器 + 直接对话 Hermes，带连续性账本、审校、节奏、文风与素材库。"
 author: Hermes Agent
 license: MIT
