@@ -58,8 +58,8 @@ jobs:
         shell: bash
         run: node --test tests/*.test.mjs
 
-      - name: 验证内嵌样式与源文件一致
-        run: python scripts/build-css.py --check
+      - name: 验证桌面插件构建产物与源码一致
+        run: python scripts/build-desktop.py --check
 
   license-guard:
     name: 许可守卫

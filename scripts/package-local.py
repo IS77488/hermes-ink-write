@@ -12,6 +12,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+EXCLUDED_SKILL_PREFIXES = {("story-setup", "references", name) for name in ("antigravity", "codex", "opencode", "zcode")}
 FILES = (
     "plugin.yaml", "__init__.py", "ink_files.py", "ink_state.py", "ink_boards.py",
     "assets/AGENTS.template.md", "dashboard/manifest.json", "dashboard/plugin_api.py",
@@ -24,8 +25,10 @@ def contents() -> list[Path]:
     skills = ROOT / "skills" / "ink"
     paths = [ROOT / name for name in FILES]
     for path in skills.rglob("*"):
-        parts = path.relative_to(skills).parts
-        if any(p.startswith(".") or p in ("node_modules", "__pycache__") for p in parts):
+        rel_parts = path.relative_to(skills).parts
+        if any(p.startswith(".") or p in ("node_modules", "__pycache__") for p in rel_parts):
+            continue
+        if len(rel_parts) >= 3 and rel_parts[:3] in EXCLUDED_SKILL_PREFIXES:
             continue
         if path.is_file() and path.suffix.lower() not in {".pyc", ".pyo", ".log", ".tmp"}:
             paths.append(path)
@@ -33,7 +36,7 @@ def contents() -> list[Path]:
 
 
 def build(output: Path) -> None:
-    subprocess.run([sys.executable, "-I", "-B", str(ROOT / "scripts/build-css.py"), "--check"], check=True)
+    subprocess.run([sys.executable, "-I", "-B", str(ROOT / "scripts/build-desktop.py"), "--check"], check=True)
     paths = contents()
     with tempfile.TemporaryDirectory() as temp:
         scratch = Path(temp)

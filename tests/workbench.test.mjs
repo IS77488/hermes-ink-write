@@ -427,3 +427,33 @@ test('草稿快照可跨实例恢复并在保存后清除', () => {
   assert.equal(secondDesk.saveDraftSnapshot(), true)
   assert.equal(store.has('ink.drafts.v1'), false)
 })
+
+test('extractSessionRoute 与 ensureBookSession 区分新建与恢复会话的模型信息', async () => {
+  const storage = new Map([
+    ['ink.book-sessions.v1', JSON.stringify({ 月港: { runtime: 'rt1', stored: 'st1' } })]
+  ])
+  const desk = loadDesktop({
+    host: {
+      request: async (method, args) => {
+        if (method === 'session.resume') {
+          return { session_id: 'rt1', route: { provider: 'demo', model: 'm-resumed' } }
+        }
+        return { session_id: 'rt2', stored_session_id: 'st2' }
+      }
+    },
+    localStorage: {
+      getItem: key => (storage.has(key) ? storage.get(key) : null),
+      setItem: (key, value) => { storage.set(key, String(value)) }
+    }
+  })
+  assert.deepEqual(desk.extractSessionRoute({ model: 'm1', provider: 'p1' }), { provider: 'p1', model: 'm1' })
+  assert.equal(desk.extractSessionRoute({}), null)
+
+  const resumed = await desk.ensureBookSession('月港', '/novel/月港', '')
+  assert.equal(resumed.fresh, false)
+  assert.deepEqual(resumed.resumedRoute, { provider: 'demo', model: 'm-resumed' })
+
+  const created = await desk.ensureBookSession('雪城', '/novel/雪城', '')
+  assert.equal(created.fresh, true)
+  assert.equal(created.resumedRoute, null)
+})

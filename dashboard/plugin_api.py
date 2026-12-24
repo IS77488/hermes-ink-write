@@ -169,7 +169,8 @@ def write_file(body: dict = Body(...)) -> dict:
     if book is not None and result["changed"]:
         files.ensure_agents(base, target)
         if target.suffix.lower() == ".md" and prose and not re.search(r"\.草稿-\d+$", target.stem):
-            board_note(book.name, f"已写 {target.stem} · {count} 字")
+            board_note(book.name, f"已写 {target.stem} · {count} 字",
+                       dedupe_prefix=f"已写 {target.stem} ·", cooldown=300)
     return {"ok": True, "path": rel, "chars": count, **result}
 
 
@@ -252,7 +253,7 @@ def delete_entry(body: dict = Body(...)) -> dict:
     return {"ok": True, "deleted": book}
 
 
-@router.get("/workbench.css")
+@router.get("/workbench.css", deprecated=True)
 def workbench_css() -> dict:
     """The upstream plugin.css, served to the pane (it is injected as a <style>)."""
     path = Path(__file__).resolve().parent.parent / "desktop" / "workbench.css"
@@ -350,9 +351,11 @@ def boards_list(book: str = Query("")) -> dict:
     return {"ok": True, "available": _whiteboard_dir() is not None, "boards": items, "matched": len(items)}
 
 
-def board_note(book: str, text: str, section: str = "") -> bool:
+def board_note(book: str, text: str, section: str = "", *,
+               dedupe_prefix: str = "", cooldown: float = 0.0) -> bool:
     try:
-        return state.boards.note(_whiteboard_dir(), book, text, section)
+        return state.boards.note(_whiteboard_dir(), book, text, section,
+                                 dedupe_prefix=dedupe_prefix, cooldown=cooldown)
     except Exception:  # 白板异常不能让已经保存的正文显示为失败
         return False
 
@@ -599,7 +602,37 @@ def _model_list(value: Any, limit: int) -> list[str]:
     return [item.strip() for item in value if isinstance(item, str) and item.strip()][:limit]
 
 
-def _analysis_source(folder: Path, body: dict) -> tuple[int, Path, str, str, bool]:
+ANALYSIS_CHUNK_CHARS = 20000
+MAX_ANALYSIS_CHUNKS = 5
+
+
+def _split_chunks(text: str, limit: int = ANALYSIS_CHUNK_CHARS,
+                  max_chunks: int = MAX_ANALYSIS_CHUNKS) -> tuple[list[str], bool]:
+    """超长章按段落边界切分为多段；超过 max_chunks 段时截断并标记 truncated=True。"""
+    if len(text) <= limit:
+        return [text], False
+    chunks: list[str] = []
+    pos = 0
+    total = len(text)
+    while pos < total and len(chunks) < max_chunks:
+        end = min(total, pos + limit)
+        if end < total:
+            split = text.rfind("\n\n", pos, end)
+            if split <= pos:
+                split = text.rfind("\n", pos, end)
+            if split > pos:
+                end = split
+        piece = text[pos:end].strip()
+        if piece:
+            chunks.append(piece)
+        pos = end
+        while pos < total and text[pos] in "\r\n":
+            pos += 1
+    truncated = pos < total
+    return (chunks or [text[:limit]]), truncated
+
+
+def _analysis_source(folder: Path, body: dict) -> tuple[int, Path, str, list[str], bool]:
     try:
         chapter = int(body.get("chapter") or 0)
     except (TypeError, ValueError):
@@ -619,7 +652,8 @@ def _analysis_source(folder: Path, body: dict) -> tuple[int, Path, str, str, boo
     rev = files.revision(raw)
     if body.get("expected_revision") and body["expected_revision"] != rev:
         raise HTTPException(status_code=409, detail="正文已经修改，请先重新打开本章")
-    return chapter, target, rev, text[:20000], len(text) > 20000
+    chunks, truncated = _split_chunks(text)
+    return chapter, target, rev, chunks, truncated
 
 
 def _outline_file(folder: Path, chapter: int, target: Path) -> Path | None:
@@ -733,56 +767,87 @@ def review(body: dict = Body(...)) -> dict:
     """定性审校：产出 observations（可追溯意见），不判通过/失败。"""
     ws = str(body.get("ws") or "novel")
     folder = _book_dir(ws, str(body.get("book") or ""))
-    chapter, target, revision, text, truncated = _analysis_source(folder, body)
+    chapter, target, revision, chunks, truncated = _analysis_source(folder, body)
 
     continuity_text = _review_continuity_text(folder, 4000)
     outline = _outline_file(folder, chapter, target)
-    parts = [f"【第{chapter}章正文】\n{text}"]
+    context_parts: list[str] = []
     if continuity_text:
-        parts.append("【连续性账本】\n" + continuity_text)
+        context_parts.append("【连续性账本】\n" + continuity_text)
     if outline is not None:
-        parts.append("【本章细纲】\n" + outline.read_text(encoding="utf-8", errors="replace")[:4000])
+        context_parts.append("【本章细纲】\n" + outline.read_text(encoding="utf-8", errors="replace")[:4000])
     if chapter > 1:
         recap = _state_call(state.render_recap_md, folder, _state_call(state.load_summaries, folder),
                             before=chapter)
-        parts.append("【前情提要】\n" + recap[:3000])
+        context_parts.append("【前情提要】\n" + recap[:3000])
 
-    prompt = "\n\n".join(parts) + "\n\n请按下面的 schema 输出审校结果：\n" + REVIEW_SCHEMA
-    result = _llm_json(REVIEW_SYSTEM, prompt, 1600, str(body.get("model") or ""))
+    model = str(body.get("model") or "")
+    degree_rank = {"none": 0, "minor": 1, "major": 2}
+    seen_obs: set[tuple[str, str, str]] = set()
+    clean: list[dict[str, str]] = []
+    best_degree = "none"
+    missing_beats: list[str] = []
+    added_content: list[str] = []
+    overalls: list[str] = []
 
-    observations = result.get("observations")
-    if not isinstance(observations, list):
-        raise HTTPException(status_code=502, detail="模型未返回有效的审校意见，已保留已有记录")
-    clean = []
-    for row in observations[:40]:
-        if not isinstance(row, dict) or not _model_text(row.get("text")):
-            continue
-        clean.append({
-            "kind": str(row.get("kind") or "other"),
-            "severity": str(row.get("severity") or "low"),
-            "text": str(row.get("text") or "").strip(),
-            "evidence": str(row.get("evidence") or "").strip(),
-        })
-    if observations and not clean:
-        raise HTTPException(status_code=502, detail="审校意见缺少问题描述，已保留已有记录")
-    deviation = result.get("deviation") if isinstance(result.get("deviation"), dict) else {}
+    for idx, chunk in enumerate(chunks, 1):
+        head = (f"【第{chapter}章正文】\n{chunk}" if len(chunks) == 1
+                else f"【第{chapter}章正文（第 {idx}/{len(chunks)} 段）】\n{chunk}")
+        prompt = "\n\n".join([head, *context_parts]) + "\n\n请按下面的 schema 输出审校结果：\n" + REVIEW_SCHEMA
+        result = _llm_json(REVIEW_SYSTEM, prompt, 1600, model)
+
+        observations = result.get("observations")
+        if not isinstance(observations, list):
+            raise HTTPException(status_code=502, detail="模型未返回有效的审校意见，已保留已有记录")
+        chunk_clean: list[dict[str, str]] = []
+        for row in observations[:40]:
+            if not isinstance(row, dict) or not _model_text(row.get("text")):
+                continue
+            item = {
+                "kind": str(row.get("kind") or "other"),
+                "severity": str(row.get("severity") or "low"),
+                "text": str(row.get("text") or "").strip(),
+                "evidence": str(row.get("evidence") or "").strip(),
+            }
+            chunk_clean.append(item)
+            key = (item["kind"], item["text"], item["evidence"])
+            if key not in seen_obs and len(clean) < 40:
+                seen_obs.add(key)
+                clean.append(item)
+        if observations and not chunk_clean:
+            raise HTTPException(status_code=502, detail="审校意见缺少问题描述，已保留已有记录")
+        deviation = result.get("deviation") if isinstance(result.get("deviation"), dict) else {}
+        deg = str(deviation.get("degree") or "none")
+        if degree_rank.get(deg, 0) > degree_rank.get(best_degree, 0):
+            best_degree = deg
+        for beat in _model_list(deviation.get("missing_beats"), 20):
+            if beat not in missing_beats and len(missing_beats) < 20:
+                missing_beats.append(beat)
+        for extra in _model_list(deviation.get("added_content"), 20):
+            if extra not in added_content and len(added_content) < 20:
+                added_content.append(extra)
+        overall_text = _model_text(result.get("overall"))
+        if overall_text:
+            overalls.append(overall_text)
 
     entry = {
         "chapter": chapter,
         "title": target.stem,
         "observations": clean,
         "deviation": {
-            "degree": str(deviation.get("degree") or "none"),
-            "missing_beats": _model_list(deviation.get("missing_beats"), 20),
-            "added_content": _model_list(deviation.get("added_content"), 20),
+            "degree": best_degree,
+            "missing_beats": missing_beats,
+            "added_content": added_content,
         },
-        "overall": _model_text(result.get("overall")),
+        "overall": " / ".join(overalls),
         "updated": time.strftime("%Y-%m-%d %H:%M"),
     }
+    if len(chunks) > 1:
+        entry["chunks"] = len(chunks)
     if truncated:
         entry["truncated"] = True
     _save_analysis(folder, state.REVIEW_JSON, entry, target, revision)
-    return {"ok": True, **entry, "truncated": truncated}
+    return {"ok": True, **entry, "chunks": len(chunks), "truncated": truncated}
 
 
 PACING_SYSTEM = "你是网文节奏分析员。按 1-10 给分，只输出严格 JSON。"
@@ -807,16 +872,10 @@ def pacing(body: dict = Body(...)) -> dict:
     """节奏打分（一次 LLM）+ 四条规则检测，存 追踪/节奏.json。"""
     ws = str(body.get("ws") or "novel")
     folder = _book_dir(ws, str(body.get("book") or ""))
-    chapter, target, revision, text, truncated = _analysis_source(folder, body)
+    chapter, target, revision, chunks, truncated = _analysis_source(folder, body)
+    model = str(body.get("model") or "")
 
-    result = _llm_json(
-        PACING_SYSTEM,
-        f"【第{chapter}章正文】\n{text}\n\n按 schema 输出：\n{PACING_SCHEMA}",
-        600,
-        str(body.get("model") or ""),
-    )
-
-    def score(key: str) -> int:
+    def score(result: dict[str, Any], key: str) -> int:
         try:
             raw = result[key]
             if isinstance(raw, bool) or (isinstance(raw, float) and not raw.is_integer()):
@@ -828,27 +887,60 @@ def pacing(body: dict = Body(...)) -> dict:
         except (KeyError, TypeError, ValueError):
             raise HTTPException(status_code=502, detail="节奏分数不完整或超出 1–10，已保留已有记录") from None
 
-    hook = result.get("cliffhanger")
-    if isinstance(hook, str):
-        hook = {"true": True, "false": False}.get(hook.strip().lower())
-    if not isinstance(hook, bool):
-        raise HTTPException(status_code=502, detail="节奏分析缺少有效的钩子判断，已保留已有记录")
+    chunk_results: list[dict[str, Any]] = []
+    for idx, chunk in enumerate(chunks, 1):
+        head = (f"【第{chapter}章正文】\n{chunk}" if len(chunks) == 1
+                else f"【第{chapter}章正文（第 {idx}/{len(chunks)} 段）】\n{chunk}")
+        result = _llm_json(
+            PACING_SYSTEM,
+            f"{head}\n\n按 schema 输出：\n{PACING_SCHEMA}",
+            600,
+            model,
+        )
+        hook = result.get("cliffhanger")
+        if isinstance(hook, str):
+            hook = {"true": True, "false": False}.get(hook.strip().lower())
+        if not isinstance(hook, bool):
+            raise HTTPException(status_code=502, detail="节奏分析缺少有效的钩子判断，已保留已有记录")
+        chunk_results.append({
+            "tension": score(result, "tension"),
+            "emotion": score(result, "emotion"),
+            "info_density": score(result, "info_density"),
+            "pace": str(result.get("pace") or "medium"),
+            "mood": str(result.get("mood") or "").strip(),
+            "cliffhanger": hook,
+            "notes": _model_text(result.get("notes")),
+        })
+
+    def avg_score(key: str) -> int:
+        avg = round(sum(item[key] for item in chunk_results) / len(chunk_results))
+        return max(1, min(10, avg))
+
+    pace_counts: dict[str, int] = {}
+    for item in chunk_results:
+        pace_counts[item["pace"]] = pace_counts.get(item["pace"], 0) + 1
+    best_pace = max(reversed(chunk_results), key=lambda item: pace_counts[item["pace"]])["pace"]
+    last_mood = next((item["mood"] for item in reversed(chunk_results) if item["mood"]), "")
+    notes = " / ".join(item["notes"] for item in chunk_results if item["notes"])
 
     entry = {
         "chapter": chapter,
-        "tension": score("tension"),
-        "emotion": score("emotion"),
-        "info_density": score("info_density"),
-        "pace": str(result.get("pace") or "medium"),
-        "mood": str(result.get("mood") or ""),
-        "cliffhanger": hook,
-        "notes": str(result.get("notes") or ""),
+        "tension": avg_score("tension"),
+        "emotion": avg_score("emotion"),
+        "info_density": avg_score("info_density"),
+        "pace": best_pace,
+        "mood": last_mood,
+        "cliffhanger": chunk_results[-1]["cliffhanger"],
+        "notes": notes,
         "updated": time.strftime("%Y-%m-%d %H:%M"),
     }
+    if len(chunks) > 1:
+        entry["chunks"] = len(chunks)
     if truncated:
         entry["truncated"] = True
     rows = _save_analysis(folder, state.PACING_JSON, entry, target, revision)
-    return {"ok": True, "entry": entry, "truncated": truncated, "problems": _pacing_problems(rows),
+    return {"ok": True, "entry": entry, "chunks": len(chunks), "truncated": truncated,
+            "problems": _pacing_problems(rows),
             "curve": [{"chapter": int(r.get("chapter") or 0), "tension": int(r.get("tension") or 0)} for r in rows]}
 
 
@@ -1156,7 +1248,7 @@ def _gateway() -> tuple[str, str, str]:
     return base, key, model
 
 
-@router.post("/chat")
+@router.post("/chat", deprecated=True)
 def chat(body: dict = Body(...)) -> dict:
     prompt = str(body.get("prompt") or "").strip()
     if not prompt:

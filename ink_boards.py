@@ -96,7 +96,23 @@ def context(items: list[dict], limit: int = 1400) -> str:
     return "\n\n".join(chunks)[:limit]
 
 
-def note(folder: Path | None, book: str, text: str, section: str = "") -> bool:
+_RECENT_NOTES: dict[tuple[str, str, str], tuple[str, float]] = {}
+
+
+def _write_inbox_entry(path: Path, entry: dict) -> None:
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(entry, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
+
+
+def _record_recent(key: tuple[str, str, str], body: str, now: float) -> None:
+    if len(_RECENT_NOTES) >= 512 and key not in _RECENT_NOTES:
+        _RECENT_NOTES.pop(next(iter(_RECENT_NOTES)), None)
+    _RECENT_NOTES[key] = (body, now)
+
+
+def note(folder: Path | None, book: str, text: str, section: str = "", *,
+         dedupe_prefix: str = "", cooldown: float = 0.0) -> bool:
     items = boards(folder, book, limit=1)
     if not items or not folder:
         return False
@@ -106,15 +122,58 @@ def note(folder: Path | None, book: str, text: str, section: str = "") -> bool:
     body = " ".join(text.split())[:280]
     if not where or not body:
         return False
+    for sec in board["sections_detail"]:
+        if sec["title"] == where and body in sec["notes"]:
+            return False
+
     inbox = folder.parent / "inbox"
+    prefix = " ".join(dedupe_prefix.split()) if dedupe_prefix else ""
+    now_mono = time.monotonic()
+    cache_key = (str(folder), board["id"], prefix) if prefix else None
+
+    if prefix and inbox.is_dir():
+        for existing in sorted(inbox.glob("*.json")):
+            try:
+                raw = json.loads(existing.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(raw, dict) or raw.get("kind") != "edit" or raw.get("board") != board["id"]:
+                continue
+            notes_list = raw.get("notes")
+            if not isinstance(notes_list, list) or len(notes_list) != 1:
+                continue
+            item = notes_list[0]
+            if not isinstance(item, dict) or item.get("section") != where:
+                continue
+            old_text = str(item.get("text") or "")
+            if not old_text.startswith(prefix):
+                continue
+            if old_text == body:
+                return False
+            raw["notes"] = [{"section": where, "text": body}]
+            raw["at"] = time.time()
+            try:
+                _write_inbox_entry(existing, raw)
+                if cache_key is not None:
+                    _record_recent(cache_key, body, now_mono)
+                return True
+            except OSError:
+                return False
+
+    if cache_key is not None and cooldown > 0:
+        previous = _RECENT_NOTES.get(cache_key)
+        if previous is not None and (previous[0] == body or now_mono - previous[1] < cooldown):
+            return False
+
     entry = {"id": f"w{uuid.uuid4().hex[:12]}", "kind": "edit", "at": time.time(),
              "board": board["id"], "notes": [{"section": where, "text": body}],
              "items": [], "links": [], "move": [], "remove": [], "name": None}
-    tmp = inbox / f"{entry['id']}.tmp"
+    target = inbox / f"{entry['id']}.json"
     try:
         inbox.mkdir(parents=True, exist_ok=True)
-        tmp.write_text(json.dumps(entry, ensure_ascii=False), encoding="utf-8")
-        tmp.replace(tmp.with_suffix(".json"))
+        _write_inbox_entry(target, entry)
+        if cache_key is not None:
+            _record_recent(cache_key, body, now_mono)
         return True
     except OSError:
         return False

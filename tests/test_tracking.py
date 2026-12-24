@@ -178,6 +178,11 @@ def test_session_cwd_routes_agent_and_board_progress(desk, client):
     assert note["board"] == "2" and note["notes"] == [{"section": "进度", "text": "已写 第001章 · 3 字"}]
     for _ in range(2):
         assert client.put("/file", json={"path": PATH, "content": "灯熄了。"}).status_code == 200
+    notes = list((folder.parent / "inbox").glob("*.json"))
+    assert len(notes) == 1
+    note = json.loads(notes[0].read_text(encoding="utf-8"))
+    assert note["board"] == "2" and note["notes"] == [{"section": "进度", "text": "已写 第001章 · 3 字"}]
+    assert client.put("/file", json={"path": "月港/正文/第002章.md", "content": "天亮了。"}).status_code == 200
     assert len(list((folder.parent / "inbox").glob("*.json"))) == 2
 
 
@@ -282,3 +287,24 @@ def test_pre_llm_call_injects_ledger_and_nested_constraints_without_notes(desk):
     assert "月港四季无雪" in ctx
     assert "白雾中的桅杆" in ctx
     assert "沉钟" not in ctx
+
+
+def test_whiteboard_note_dedupe_and_cooldown(desk, client):
+    folder = desk.home / "plugin-data/whiteboard/boards"
+    folder.mkdir(parents=True)
+    data = {"id": "b1", "name": "月港 进度", "updatedAt": "2026-01-01T00:00:00Z",
+            "sections": [{"title": "进度"}],
+            "notes": [{"section": "进度", "text": "已写 第003章 · 10 字"}]}
+    (folder / "b1.json").write_text(json.dumps(data), encoding="utf-8")
+    # 精确重复的板内便签不会再次写入 inbox
+    assert desk.state.boards.note(folder, "月港", "已写 第003章 · 10 字", dedupe_prefix="已写 第003章 ·") is False
+    # 同章前缀的连续保存合并为 1 条最新便签
+    assert desk.state.boards.note(folder, "月港", "已写 第001章 · 2 字", dedupe_prefix="已写 第001章 ·", cooldown=300) is True
+    assert desk.state.boards.note(folder, "月港", "已写 第001章 · 5 字", dedupe_prefix="已写 第001章 ·", cooldown=300) is True
+    inbox_files = list((folder.parent / "inbox").glob("*.json"))
+    assert len(inbox_files) == 1
+    assert json.loads(inbox_files[0].read_text(encoding="utf-8"))["notes"][0]["text"] == "已写 第001章 · 5 字"
+    # inbox 被白板消费后，冷却期内同章不会再次刷屏
+    inbox_files[0].unlink()
+    assert desk.state.boards.note(folder, "月港", "已写 第001章 · 8 字", dedupe_prefix="已写 第001章 ·", cooldown=300) is False
+    assert list((folder.parent / "inbox").glob("*.json")) == []

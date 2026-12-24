@@ -454,10 +454,11 @@ def _pre_llm_call(session_id: str = "", user_message: str = "", task_id: str = "
     return {"context": "\n\n".join(parts)}
 
 
-def _note_board(book: str, text: str) -> None:
+def _note_board(book: str, text: str, *, dedupe_prefix: str = "", cooldown: float = 0.0) -> None:
     boards = _state_module().boards
     try:
-        boards.note(boards.directory(boards.hermes_home()), book, text)
+        boards.note(boards.directory(boards.hermes_home()), book, text,
+                    dedupe_prefix=dedupe_prefix, cooldown=cooldown)
     except Exception:
         logger.debug("ink: whiteboard unavailable", exc_info=True)
 
@@ -487,7 +488,8 @@ def _post_tool_call(tool_name: str = "", args=None, result=None, task_id: str = 
     chars = saved.get("chars")
     if chars is None:
         chars = _state_module().files.han_count(str(args.get("content") or ""))
-    _note_board(parts[0], f"已写 {Path(path).stem} · {chars} 字")
+    stem = Path(path).stem
+    _note_board(parts[0], f"已写 {stem} · {chars} 字", dedupe_prefix=f"已写 {stem} ·")
 
 
 def register(ctx):

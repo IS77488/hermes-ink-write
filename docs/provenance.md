@@ -15,10 +15,10 @@
 |---|---|---|
 | `plugin.yaml` `__init__.py` `ink_state.py` | 本仓库编写 | MIT |
 | `ink_files.py` `ink_boards.py` | 本仓库编写，统一文件操作与可选白板适配 | MIT |
-| `scripts/build-css.py` `scripts/package-local.py` `requirements-dev.txt` | 本仓库编写，生成内嵌样式、测试包和开发环境 | MIT |
+| `scripts/build-css.py` `scripts/build-desktop.py` `scripts/package-local.py` `requirements-dev.txt` | 本仓库编写，生成桌面插件单文件与内嵌样式、测试包和开发环境 | MIT |
 | `docs/hermes-guide.md` | 本仓库编写，离线自检与写作约定 | MIT |
 | `dashboard/plugin_api.py` | 本仓库编写 | MIT |
-| `desktop/plugin.js` `desktop/workbench.css` | 本仓库编写（布局参考上游设计，未复制代码） | MIT |
+| `desktop/src/**` `desktop/plugin.js` `desktop/workbench.css` | 本仓库编写（布局参考上游设计，未复制代码） | MIT |
 | `tests/` | 本仓库编写 | MIT |
 | `assets/AGENTS.template.md` `assets/screenshot-workbench.png` | 本仓库编写 / 本机截图 | MIT |
 | `skills/ink/**` | 上游项目，原样保留 | MIT（版权归原作者） |

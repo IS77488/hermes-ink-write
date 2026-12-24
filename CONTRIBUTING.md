@@ -29,7 +29,7 @@ python -m pip install -r requirements-dev.txt
 python -m pytest tests -q
 node --check --input-type=module < desktop/plugin.js
 node --test tests/*.test.mjs
-python scripts/build-css.py --check
+python scripts/build-desktop.py --check
 ```
 
 上述示例使用 Bash。PowerShell 可用 `Get-Content -Raw -Encoding utf8 desktop/plugin.js | node --check --input-type=module`
@@ -42,7 +42,8 @@ CI 覆盖 Ubuntu 和 Windows 上的 Python 3.11 与 3.13。API 测试在临时�
 ## 代码约定
 
 - **桌面插件不能用 JSX 语法**：宿主只解析 `@hermes/plugin-sdk`、`react`、`react/jsx-runtime`，
-  必须用 `jsx()` / `jsxs()`。样式只改 `desktop/workbench.css`，再运行 `python scripts/build-css.py`。
+  必须用 `jsx()` / `jsxs()`。源码维护在 `desktop/src/`，样式维护在 `desktop/workbench.css`，
+  修改后运行 `python scripts/build-desktop.py` 生成单文件 `desktop/plugin.js`（`build-css.py` 已保留为兼容入口）。
 - **工具处理器永不抛异常**：`ink_workspace` 一律返回 JSON 字符串，错误也包成 `{"error": ...}`。
 - **状态写入**统一走 `ink_state.record` 或 `record_analysis`。工具和面板都在本书的追踪目录内加锁，模型请求在锁外执行。
 - **`.md` 是投影，`.json` 是权威**：改展示逻辑请改 `ink_state.py` 里的 `render_*` 函数，

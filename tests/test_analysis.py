@@ -159,7 +159,7 @@ def test_dotenv_cache_refreshes_on_file_change(desk):
 
 def test_review_outline_discovery_active_ledger_and_truncation(desk, client, monkeypatch):
     chapter_path = "月港/正文/第一卷/第001章.md"
-    desk.tool("write", path=chapter_path, content="甲" * 20500)
+    desk.tool("write", path=chapter_path, content=("甲" * 12000) + "\n\n" + ("乙" * 8500))
     desk.tool("write", path="月港/大纲/第一卷/第1章-细纲.md", content="细纲要点：码头夜雾")
     desk.tool("write", path="月港/设定/世界观.md", content="⚠ 海水退潮时禁止渡海")
     desk.tool("track", book="月港", chapter=1, kind="fact", text="灯塔没有看守")
@@ -167,22 +167,61 @@ def test_review_outline_discovery_active_ledger_and_truncation(desk, client, mon
     desk.tool("track", book="月港", chapter=1, kind="foreshadow", id=hook, status="resolved")
     desk.tool("track", book="月港", chapter=1, kind="foreshadow", text="新出现的银铃")
 
-    captured = {}
+    prompts = []
 
     def mock(system, prompt, *_):
-        captured["prompt"] = prompt
-        return {"observations": [], "overall": "OK"}
+        prompts.append(prompt)
+        idx = len(prompts)
+        return {
+            "observations": [
+                {"kind": "continuity", "severity": "low", "text": "重复意见", "evidence": "甲"},
+                {"kind": "style", "severity": "medium", "text": f"分段问题{idx}", "evidence": f"证{idx}"},
+            ],
+            "deviation": {"degree": "minor" if idx == 1 else "major",
+                          "missing_beats": [f"漏点{idx}"], "added_content": []},
+            "overall": f"段评{idx}",
+        }
 
     monkeypatch.setattr(desk.api, "_llm_json", mock)
     resp = client.post("/review", json={"book": "月港", "chapter": 1, "path": chapter_path})
     assert resp.status_code == 200
     body = resp.json()
+    assert len(prompts) == 2
+    assert body["chunks"] == 2
+    assert body["truncated"] is False
+    assert body["deviation"]["degree"] == "major"
+    assert body["deviation"]["missing_beats"] == ["漏点1", "漏点2"]
+    assert len(body["observations"]) == 3  # 去重后保留 1 条重复意见 + 2 条分段意见
+    assert body["overall"] == "段评1 / 段评2"
+    assert "码头夜雾" in prompts[0]
+    assert "海水退潮时禁止渡海" in prompts[0]
+    assert "灯塔没有看守" in prompts[0]
+    assert "新出现的银铃" in prompts[0]
+    assert "旧船票" not in prompts[0]
+
+
+def test_pacing_multi_chunk_uses_last_cliffhanger_and_caps_ultra_long(desk, client, monkeypatch):
+    chapter_path = "月港/正文/第001章.md"
+    huge = "\n\n".join("丙" * 18000 for _ in range(7))  # > 100,000 字
+    desk.tool("write", path=chapter_path, content=huge)
+    replies = iter([
+        {"tension": 4, "emotion": 5, "info_density": 6, "pace": "slow", "mood": "压抑", "cliffhanger": False, "notes": "n1"},
+        {"tension": 6, "emotion": 5, "info_density": 6, "pace": "fast", "mood": "紧张", "cliffhanger": False, "notes": "n2"},
+        {"tension": 8, "emotion": 5, "info_density": 6, "pace": "fast", "mood": "紧张", "cliffhanger": False, "notes": "n3"},
+        {"tension": 6, "emotion": 5, "info_density": 6, "pace": "fast", "mood": "悬疑", "cliffhanger": False, "notes": "n4"},
+        {"tension": 6, "emotion": 7, "info_density": 6, "pace": "slow", "mood": "惊悚", "cliffhanger": True, "notes": "n5"},
+    ])
+    monkeypatch.setattr(desk.api, "_llm_json", lambda *_: next(replies))
+    resp = client.post("/pacing", json={"book": "月港", "chapter": 1, "path": chapter_path})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["chunks"] == 5
     assert body["truncated"] is True
-    assert "码头夜雾" in captured["prompt"]
-    assert "海水退潮时禁止渡海" in captured["prompt"]
-    assert "灯塔没有看守" in captured["prompt"]
-    assert "新出现的银铃" in captured["prompt"]
-    assert "旧船票" not in captured["prompt"]
+    assert body["entry"]["tension"] == 6
+    assert body["entry"]["pace"] == "fast"
+    assert body["entry"]["mood"] == "惊悚"
+    assert body["entry"]["cliffhanger"] is True
+    assert body["entry"]["truncated"] is True
 
 
 def test_usage_handles_corrupt_db_cleanly(desk, client):

@@ -4,7 +4,7 @@
 
 Ink is a long-form novel writing plugin for [Hermes Agent](https://github.com/NousResearch/hermes-agent) Desktop. Manage manuscripts, edit Markdown, and chat with Hermes. A continuity ledger and chapter summaries carry the story forward.
 
-**0.9.6** · Plugin ID `ink` · MIT · [Hermes guide in Chinese](docs/hermes-guide.md) · [Changelog](CHANGELOG.md)
+**0.9.7** · Plugin ID `ink` · MIT · [Hermes guide in Chinese](docs/hermes-guide.md) · [Changelog](CHANGELOG.md)
 
 ### Try a chapter
 

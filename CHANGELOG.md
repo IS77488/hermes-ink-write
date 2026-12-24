@@ -1,8 +1,26 @@
 # CHANGELOG
 
+## 0.9.7 — 2026-12-25
+
+### 桌面端模块化与会话同步
+- 将 `desktop/plugin.js` 拆分为 `desktop/src/` 下 7 个职责清晰的模块（`constants.js`、`api.js`、`helpers.js`、`markdown.js`、`manuscript.js`、`components.js`、`workbench.js`），新增 `scripts/build-desktop.py`（支持 `--check`）构建单文件产物；`scripts/build-css.py` 保留为兼容入口并同步校验。
+- 将 `ReferenceNav`、`ToolPanel` 和 `BrowseDialog` 也抽离为 `memo` 化组件，进一步降低编辑器打字重渲染范围。
+- 恢复旧会话（`session.resume`）时读取宿主返回的实际模型并同步界面显示；若宿主未返回路由则按已保存配置同步。
+- 更新 `.github/workflows/ci.yml`、`CONTRIBUTING.md` 与 `docs/provenance.md`。
+
+### 白板进度去重与超长章分段分析
+- `ink_boards.note()` 支持板内精确去重、未消费 inbox 同章合并（就地更新最新字数）和冷却时间节流；编辑器保存（`PUT /file`）开启 300 秒同章冷却，避免反复 `Ctrl+S` 刷屏。
+- 审校（`POST /review`）与节奏（`POST /pacing`）支持超 20,000 字长章按段落边界自动分段分析（最多 5 段 / 100,000 字），去重合并 `observations`、取最高偏离等级、节奏取均分并采用末段钩子判断；超过 100,000 字才标记 `truncated: true`。面板同步提示分段数与截断状态。
+- 旧兼容接口 `GET /workbench.css` 与 `POST /chat` 标记为 `deprecated=True`（行为保留）。
+
+### 离线包瘦身
+- `scripts/package-local.py` 打包 Hermes 运行包时跳过 `story-setup/references/{antigravity,codex,opencode,zcode}` 等其他 IDE 的配置模板（仓库内上游技能源码保持原样）。
+
 ## 0.9.6 — 2026-12-25
 
 ### 可靠性与后端
+
+- `ink_files.canonical()` 统一剥离 Windows 并发 `Path.resolve()` 偶发保留的 `\\?\` / `\\?\UNC\` 扩展路径前缀，避免 `relative_to()` 失配（`b809ea3`）。
 
 - 辅助模型直连（`_direct_chat`）与网关请求改为智能代理判定：仅本机回环地址绕过代理，外部 provider 遵循系统/环境变量代理。
 - 辅助模型调用失败时保留脱敏后的 HTTP 状态码或异常原因（自动隐藏密钥与 Bearer Token），不再吞掉排查信息；仍然不会静默切换至其他服务。
