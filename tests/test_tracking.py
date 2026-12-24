@@ -215,3 +215,70 @@ def test_reference_roundtrip_and_duplicate_import(desk, client):
     assert client.get("/reference/file", params=args).json()["content"] == "灯塔"
     assert list((desk.book / "参考").rglob("*.md")) == [desk.base / imported["path"]]
     assert client.post("/reference/import", json=args).status_code == 400
+
+
+def test_corrupt_unrelated_table_does_not_block_track(desk):
+    desk.tool("write", path=PATH, content="潮声。")
+    folder = desk.book / "追踪"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "节奏.json").write_text("{broken", encoding="utf-8")
+    result = desk.tool("track", **BOOK, chapter=1, kind="fact", text="灯塔常亮")
+    assert result["ok"] is True
+    assert "灯塔常亮" in (folder / "连续性.md").read_text(encoding="utf-8")
+    assert (folder / "节奏.json").read_text(encoding="utf-8") == "{broken"
+
+
+def test_continuity_md_includes_closed_possessions_and_promises(desk):
+    desk.tool("write", path=PATH, content="雨夜。")
+    p = desk.tool("track", **BOOK, chapter=1, kind="possession", owner="林", item="铜钥匙", text="铜钥匙")["entry"]["id"]
+    m = desk.tool("track", **BOOK, chapter=1, kind="promise", maker="林", to="周", text="三日后还船")["entry"]["id"]
+    desk.tool("track", **BOOK, chapter=2, kind="possession", id=p, status="lost", text="lost")
+    desk.tool("track", **BOOK, chapter=3, kind="promise", id=m, status="fulfilled", text="done")
+    md = (desk.book / "追踪/连续性.md").read_text(encoding="utf-8")
+    assert "## 已收束（不用再管）" in md
+    assert "已失去" in md and "铜钥匙" in md
+    assert "已兑现" in md and "三日后还船" in md
+
+
+def test_recap_keeps_earlier_volume_history(desk):
+    desk.tool("summary", **BOOK, chapter=1, text="起航。")
+    volumes = {"volumes": [
+        {"from_chapter": 1, "to_chapter": 10, "summary": "第一卷摘要", "turning_points": ["出海", "失联"]},
+        {"from_chapter": 11, "to_chapter": 20, "summary": "第二卷归港"},
+    ]}
+    recap = desk.state.render_recap_md(desk.book, desk.state.load_summaries(desk.book), volumes)
+    assert "## 早期卷脉络" in recap
+    assert "第1–10章：出海；失联" in recap
+    assert "## 卷摘要（第11–20章）" in recap
+    assert "第二卷归港" in recap
+
+
+def test_pacing_groups_by_volume_and_reports_full_span(desk):
+    rows = [
+        {"chapter": i, "path": f"正文/第一卷/第{i:03d}章.md", "tension": 2, "mood": "压抑", "cliffhanger": False}
+        for i in range(1, 6)
+    ] + [
+        {"chapter": 1, "path": "正文/第二卷/第001章.md", "tension": 9},
+        {"chapter": 2, "path": "正文/第二卷/第002章.md", "tension": 9},
+    ]
+    problems = {p["kind"]: p["text"] for p in desk.state.pacing_problems(rows)}
+    assert "第一卷 第 1–5 章张力连续低于 4" in problems["平淡谷"]
+    assert "第一卷 第 1–5 章连续 5 章情绪都是「压抑」" in problems["情绪单调"]
+    assert "第一卷 第 1–5 章结尾都没有钩子" in problems["钩子缺失"]
+    assert "第二卷 第 1–2 章张力连续 ≥9" in problems["高潮过载"]
+
+
+def test_pre_llm_call_injects_ledger_and_nested_constraints_without_notes(desk):
+    desk.tool("write", path=PATH, content="潮水。")
+    desk.tool("write", path="月港/设定/子目录/规则.md", content="- ⚠ 禁止使用火药武器\n普通描述")
+    desk.tool("track", **BOOK, chapter=1, kind="fact", text="月港四季无雪")
+    hook = desk.tool("track", **BOOK, chapter=1, kind="foreshadow", text="沉钟")["entry"]["id"]
+    desk.tool("track", **BOOK, chapter=2, kind="foreshadow", id=hook, status="resolved")
+    desk.tool("track", **BOOK, chapter=1, kind="foreshadow", text="白雾中的桅杆")
+    assert not (desk.book / "追踪/上下文.md").exists()
+    ctx = desk.plugin._pre_llm_call(user_message="续写正文", get_cwd=lambda: desk.book)["context"]
+    assert "禁止使用火药武器" in ctx
+    assert "子目录/规则.md" in ctx
+    assert "月港四季无雪" in ctx
+    assert "白雾中的桅杆" in ctx
+    assert "沉钟" not in ctx

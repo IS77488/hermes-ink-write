@@ -25,7 +25,7 @@ PROJECTIONS = {
     "追踪/连续性.md", "追踪/前情提要.md", "追踪/审校.md",
     "追踪/节奏.md", "追踪/灵感.md", "追踪/文风.md",
 }
-_HAN = re.compile(r"[\u4e00-\u9fa5]")
+_HAN = re.compile(r"[\u4e00-\u9fff]")
 _VERSION_SUFFIX = re.compile(r"(\d{8}-\d{6})(?:-(\d+))?")
 _UTF8_BOM = b"\xef\xbb\xbf"
 
@@ -177,7 +177,19 @@ def writing(folder: Path):
                     delay = min(delay * 2, 0.1)
         else:
             import fcntl
-            fcntl.flock(handle, fcntl.LOCK_EX)
+            deadline = time.monotonic() + 10
+            delay = 0.005
+            while True:
+                try:
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except OSError as exc:
+                    if exc.errno not in (errno.EACCES, errno.EAGAIN):
+                        raise
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError("写入繁忙，请稍后重试") from exc
+                    time.sleep(delay)
+                    delay = min(delay * 2, 0.1)
         try:
             yield
         finally:

@@ -12,16 +12,27 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import logging
 import re
+import sys
 import time
 from pathlib import Path
 from typing import Any
 
+logger = logging.getLogger(__name__)
+
 
 def _sibling(name: str):
     """Hermes 按路径载入插件与面板，不能假定根目录在 sys.path 中。"""
-    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(name + ".py"))
+    target = Path(__file__).with_name(name + ".py").resolve()
+    cached = sys.modules.get(name)
+    if cached is not None:
+        cached_file = getattr(cached, "__file__", None)
+        if cached_file and Path(cached_file).resolve() == target:
+            return cached
+    spec = importlib.util.spec_from_file_location(name, target)
     module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
 
@@ -256,13 +267,17 @@ def render_continuity_md(data: dict[str, Any]) -> str:
     lines.append("")
 
     closed = [
-        *(r for r in data.get("foreshadows", []) if r.get("status") in ("resolved", "dropped")),
+        *((r, "已回收" if r.get("status") == "resolved" else "已弃用", r.get("text"))
+          for r in data.get("foreshadows", []) if r.get("status") in ("resolved", "dropped")),
+        *((r, "已失去", r.get("item") or r.get("text"))
+          for r in data.get("possessions", []) if r.get("status") == "lost"),
+        *((r, "已兑现" if r.get("status") == "fulfilled" else "已违背", r.get("text"))
+          for r in data.get("promises", []) if r.get("status") in ("fulfilled", "broken")),
     ]
     if closed:
         lines.append("## 已收束（不用再管）")
-        for row in closed:
-            mark = "已回收" if row.get("status") == "resolved" else "已弃用"
-            lines.append(f"- `{row.get('id')}` {mark}（第{_chapter_no(row.get('closed_chapter'))}章）· {row.get('text')}")
+        for row, mark, label in closed:
+            lines.append(f"- `{row.get('id')}` {mark}（第{_chapter_no(row.get('closed_chapter'))}章）· {label}")
         lines.append("")
 
     return "\n".join(lines).rstrip() + "\n"
@@ -290,9 +305,19 @@ def render_recap_md(book: Path, data: dict[str, Any], volumes: dict | None = Non
 
     if volumes is None:
         volumes = _read_json(book / VOLUME_JSON, _FACTORIES[VOLUME_JSON])
+    volume_rows = volumes.get("volumes") if isinstance(volumes.get("volumes"), list) else []
     if before is not None:
-        volumes = {"volumes": [v for v in volumes.get("volumes", []) if _chapter_no(v.get("to_chapter")) < before]}
-    volume = latest_volume(volumes)
+        volume_rows = [v for v in volume_rows if _chapter_no(v.get("to_chapter")) < before]
+    volume_rows = sorted(volume_rows, key=lambda v: (_chapter_no(v.get("from_chapter")), _chapter_no(v.get("to_chapter"))))
+    if len(volume_rows) > 1:
+        lines.append("## 早期卷脉络")
+        for earlier in volume_rows[:-1]:
+            span = f"第{earlier.get('from_chapter')}–{earlier.get('to_chapter')}章"
+            points = [str(p).strip() for p in (earlier.get("turning_points") or []) if str(p).strip()]
+            brief = "；".join(points) if points else str(earlier.get("summary") or "").strip()[:120]
+            lines.append(f"- {span}：{brief or '（无摘要）'}")
+        lines.append("")
+    volume = volume_rows[-1] if volume_rows else None
     if volume:
         span = f"第{volume.get('from_chapter')}–{volume.get('to_chapter')}章"
         lines.append(f"## 卷摘要（{span}）")
@@ -439,34 +464,93 @@ def latest_volume(data: dict[str, Any]) -> dict[str, Any] | None:
     return rows[-1] if rows else None
 
 
+def _flush_pacing_streak(problems: list[dict[str, str]], vol: str, kind: str,
+                         start: int, end: int, count: int, mood: str = "") -> None:
+    prefix = f"{vol} " if vol else ""
+    if kind == "low" and count >= 3:
+        problems.append({"kind": "平淡谷", "severity": "medium",
+                         "text": f"{prefix}第 {start}–{end} 章张力连续低于 4"})
+    elif kind == "high" and count >= 2:
+        problems.append({"kind": "高潮过载", "severity": "high",
+                         "text": f"{prefix}第 {start}–{end} 章张力连续 ≥9，读者会疲劳"})
+    elif kind == "same" and count >= 4:
+        problems.append({"kind": "情绪单调", "severity": "low",
+                         "text": f"{prefix}第 {start}–{end} 章连续 {count} 章情绪都是「{mood}」"})
+    elif kind == "flat" and count >= 3:
+        problems.append({"kind": "钩子缺失", "severity": "low",
+                         "text": f"{prefix}第 {start}–{end} 章结尾都没有钩子"})
+
+
 def pacing_problems(rows: list[dict[str, Any]]) -> list[dict[str, str]]:
-    """只在有连续章号且满足对应阈值时告警，每段同类问题报一次。"""
+    """按卷分组检测连续章号告警，在每段连续区间结束时输出完整起止范围。"""
     problems: list[dict[str, str]] = []
-    low = high = same = flat = 0
-    last_chapter, last_mood = 0, ""
-    for row in sorted(rows, key=lambda item: _chapter_no(item.get("chapter"))):
-        chapter = _chapter_no(row.get("chapter"))
-        if chapter != last_chapter + 1:
-            low = high = same = flat = 0
-        tension = int(row.get("tension") or 0)
-        mood = row.get("mood")
-        low = low + 1 if 0 < tension < 4 else 0
-        high = high + 1 if tension >= 9 else 0
-        same = same + 1 if mood and mood == last_mood else 1
-        flat = flat + 1 if row.get("cliffhanger") is False else 0
-        if low == 3:
-            problems.append({"kind": "平淡谷", "severity": "medium",
-                             "text": f"第 {chapter - 2}–{chapter} 章张力连续低于 4"})
-        if high == 2:
-            problems.append({"kind": "高潮过载", "severity": "high",
-                             "text": f"第 {chapter - 1}–{chapter} 章张力连续 ≥9，读者会疲劳"})
-        if same == 4:
-            problems.append({"kind": "情绪单调", "severity": "low",
-                             "text": f"连续 4 章情绪都是「{mood}」"})
-        if flat == 3:
-            problems.append({"kind": "钩子缺失", "severity": "low",
-                             "text": f"第 {chapter - 2}–{chapter} 章结尾都没有钩子"})
-        last_chapter, last_mood = chapter, mood
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        groups.setdefault(_volume_label(row), []).append(row)
+
+    for vol, vol_rows in groups.items():
+        low_start = low_count = 0
+        high_start = high_count = 0
+        same_start = same_count = 0
+        same_mood = ""
+        flat_start = flat_count = 0
+        last_chapter = 0
+
+        def flush_all(end: int) -> None:
+            _flush_pacing_streak(problems, vol, "low", low_start, end, low_count)
+            _flush_pacing_streak(problems, vol, "high", high_start, end, high_count)
+            _flush_pacing_streak(problems, vol, "same", same_start, end, same_count, same_mood)
+            _flush_pacing_streak(problems, vol, "flat", flat_start, end, flat_count)
+
+        for row in sorted(vol_rows, key=lambda item: _chapter_no(item.get("chapter"))):
+            chapter = _chapter_no(row.get("chapter"))
+            if last_chapter and chapter != last_chapter + 1:
+                flush_all(last_chapter)
+                low_count = high_count = same_count = flat_count = 0
+                same_mood = ""
+            tension = int(row.get("tension") or 0)
+            mood = str(row.get("mood") or "")
+            if 0 < tension < 4:
+                if low_count == 0:
+                    low_start = chapter
+                low_count += 1
+            else:
+                _flush_pacing_streak(problems, vol, "low", low_start, last_chapter, low_count)
+                low_count = 0
+
+            if tension >= 9:
+                if high_count == 0:
+                    high_start = chapter
+                high_count += 1
+            else:
+                _flush_pacing_streak(problems, vol, "high", high_start, last_chapter, high_count)
+                high_count = 0
+
+            if mood:
+                if mood == same_mood:
+                    same_count += 1
+                else:
+                    _flush_pacing_streak(problems, vol, "same", same_start, last_chapter, same_count, same_mood)
+                    same_mood = mood
+                    same_start = chapter
+                    same_count = 1
+            else:
+                _flush_pacing_streak(problems, vol, "same", same_start, last_chapter, same_count, same_mood)
+                same_mood = ""
+                same_count = 0
+
+            if row.get("cliffhanger") is False:
+                if flat_count == 0:
+                    flat_start = chapter
+                flat_count += 1
+            else:
+                _flush_pacing_streak(problems, vol, "flat", flat_start, last_chapter, flat_count)
+                flat_count = 0
+
+            last_chapter = chapter
+
+        if last_chapter:
+            flush_all(last_chapter)
     return problems
 
 
@@ -499,7 +583,9 @@ def render_pacing_md(data: dict[str, Any]) -> str:
     lines.append("## 张力曲线")
     lines.append("```")
     for row in rows:
-        lines.append(f"第{_chapter_no(row.get('chapter')):>3}章 {_bar(int(row.get('tension') or 0))} {row.get('tension')}")
+        vol = _volume_label(row)
+        prefix = f"{vol} " if vol else ""
+        lines.append(f"{prefix}第{_chapter_no(row.get('chapter')):>3}章 {_bar(int(row.get('tension') or 0))} {row.get('tension')}")
     lines.append("```")
 
     problems = pacing_problems(rows)
@@ -598,28 +684,58 @@ _FACTORIES = {
 }
 
 
-def _render(book: Path, data: dict) -> dict:
-    return {
-        "continuity": (CONTINUITY_MD, render_continuity_md(data[CONTINUITY_JSON])),
-        "recap": (RECAP_MD, render_recap_md(book, data[SUMMARIES_JSON], data[VOLUME_JSON])),
-        "pacing": (PACING_MD, render_pacing_md(data[PACING_JSON])),
-        "review": (REVIEW_MD, render_review_md(data[REVIEW_JSON])),
-        "ideas": (IDEAS_MD, render_ideas_md(data[IDEAS_JSON])),
-        "style": (STYLE_MD, render_style_md(data[STYLE_JSON])),
-    }
+def _render(book: Path, data: dict, *, skip_existing_recap: bool = False) -> dict:
+    docs: dict[str, tuple[str, str]] = {}
+    if CONTINUITY_JSON in data:
+        docs["continuity"] = (CONTINUITY_MD, render_continuity_md(data[CONTINUITY_JSON]))
+    if SUMMARIES_JSON in data and VOLUME_JSON in data:
+        recap_path = book / RECAP_MD
+        if skip_existing_recap and recap_path.is_file():
+            try:
+                docs["recap"] = (RECAP_MD, recap_path.read_text(encoding="utf-8", errors="replace"))
+            except OSError:
+                docs["recap"] = (RECAP_MD, render_recap_md(book, data[SUMMARIES_JSON], data[VOLUME_JSON]))
+        else:
+            docs["recap"] = (RECAP_MD, render_recap_md(book, data[SUMMARIES_JSON], data[VOLUME_JSON]))
+    if PACING_JSON in data:
+        docs["pacing"] = (PACING_MD, render_pacing_md(data[PACING_JSON]))
+    if REVIEW_JSON in data:
+        docs["review"] = (REVIEW_MD, render_review_md(data[REVIEW_JSON]))
+    if IDEAS_JSON in data:
+        docs["ideas"] = (IDEAS_MD, render_ideas_md(data[IDEAS_JSON]))
+    if STYLE_JSON in data:
+        docs["style"] = (STYLE_MD, render_style_md(data[STYLE_JSON]))
+    return docs
 
 
 def _update(book: Path, key: str = "", change=None, *, validate=None) -> tuple:
-    """同本书的工具和 API 共享写锁。先校验并渲染，再保存变更的表和受影响的投影。"""
+    """同本书的工具和 API 共享写锁。目标表严格校验，无关表损坏时只记告警不拖垮本次写入。"""
+    if not key:
+        required = set(_FACTORIES)
+    else:
+        required = {key}
+        if key in (SUMMARIES_JSON, VOLUME_JSON) or validate is not None:
+            required.update((SUMMARIES_JSON, VOLUME_JSON))
     with files.writing(book / "追踪"):
-        data = {k: _read_json(book / k, factory) for k, factory in _FACTORIES.items()}
+        data: dict[str, Any] = {}
+        for table_key, factory in _FACTORIES.items():
+            if table_key in required:
+                data[table_key] = _read_json(book / table_key, factory)
+            else:
+                try:
+                    data[table_key] = _read_json(book / table_key, factory)
+                except ValueError as exc:
+                    logger.warning("ink: skipping corrupt unrelated table %s: %s", table_key, exc)
         if validate:
             validate(data)
         result = change(data[key]) if change else None
-        docs = _render(book, data)
+        skip_recap = bool(key) and key not in (SUMMARIES_JSON, VOLUME_JSON)
+        docs = _render(book, data, skip_existing_recap=skip_recap)
         if key:
             _write_json(book / key, data[key])
-        for rel, text in docs.values():
+        for name, (rel, text) in docs.items():
+            if name == "recap" and skip_recap and (book / rel).is_file():
+                continue
             files.write_if_changed(book / rel, text)
         sizes = {f"{name}_chars": len(text) for name, (_, text) in docs.items()}
         return result, sizes, data, docs
@@ -695,26 +811,31 @@ def record_analysis(book: Path, key: str, entry: dict, *, validate=None) -> list
     return _update(book, key, change, validate=validate)[0]
 
 
-def hard_constraints(book: Path, limit_files: int = 8) -> list[dict[str, str]]:
-    """从 设定/ 里抽「硬约束」行：以 ⚠ / 硬约束 / 不能 / 必须 开头的条目。
+def hard_constraints(book: Path, limit_files: int = 24) -> list[dict[str, str]]:
+    """从 设定/（含子目录）里抽「硬约束」行：以 ⚠ / 硬约束 / 不能 / 必须 开头的条目。
 
     这是 novel-ai-agent 的「约束与描述分离」：描述给人看，约束才是注入集。
     """
     root = book / "设定"
     if not root.is_dir():
         return []
+    md_files = sorted(
+        (path for path, _ in files.iter_text_files(root) if path.suffix.lower() == ".md"),
+        key=lambda p: p.relative_to(root).as_posix(),
+    )
     out: list[dict[str, str]] = []
-    for path in sorted(root.glob("*.md"))[:limit_files]:
+    for path in md_files[:limit_files]:
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
+        label = path.relative_to(root).as_posix()
         for line in text.splitlines():
             stripped = line.strip().lstrip("-*0123456789.、) ").strip()
             if not stripped:
                 continue
             if stripped.startswith(("⚠", "硬约束", "绝对不", "绝不能", "不能违反")):
-                out.append({"file": path.name, "text": stripped})
+                out.append({"file": label, "text": stripped})
     return out
 
 

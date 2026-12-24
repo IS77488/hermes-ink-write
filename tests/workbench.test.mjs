@@ -381,3 +381,49 @@ test('首次保存即收到冲突时保留草稿，确认覆盖时校验最新�
   assert.equal(desk.render().dirty, false)
   desk.dispose()
 })
+
+test('countHan 覆盖 U+4E00–U+9FFF，renderMarkdown 支持分隔线与删除线', () => {
+  const { countHan, renderMarkdown } = loadDesktop()
+  assert.equal(countHan('灯塔 abc \u9fff!'), 3)
+  const html = renderMarkdown('前 ~~旧词 <x>~~ 后\n\n---\n\n结束')
+  assert.match(html, /<del>旧词 &lt;x&gt;<\/del>/)
+  assert.match(html, /<hr>/)
+})
+
+test('findMatches / replaceMatch / replaceAllMatches 精确匹配并保持不区分大小写', () => {
+  const { findMatches, replaceMatch, replaceAllMatches } = loadDesktop()
+  const text = 'Alpha 灯塔 alpha ALPHA'
+  const hits = findMatches(text, 'alpha')
+  assert.equal(hits.length, 3)
+  assert.deepEqual(findMatches(text, ''), [])
+  const one = replaceMatch(text, hits[1], 'Beta')
+  assert.equal(one.content, 'Alpha 灯塔 Beta ALPHA')
+  assert.equal(one.nextCursor, hits[1].start + 4)
+  const all = replaceAllMatches(text, 'alpha', 'Omega')
+  assert.equal(all.count, 3)
+  assert.equal(all.content, 'Omega 灯塔 Omega Omega')
+})
+
+test('草稿快照可跨实例恢复并在保存后清除', () => {
+  const store = new Map()
+  const localStorage = {
+    getItem: key => (store.has(key) ? store.get(key) : null),
+    setItem: (key, value) => { store.set(key, String(value)) },
+    removeItem: key => { store.delete(key) }
+  }
+  const firstDesk = loadDesktop({ localStorage })
+  firstDesk.manuscriptDrafts.set('novel/' + first, {
+    path: first, content: '崩溃前草稿', saved: '原稿', revision: 'r1', stamp: 's1', readonly: false, conflict: null
+  })
+  assert.equal(firstDesk.saveDraftSnapshot(), true)
+  assert.ok(store.has('ink.drafts.v1'))
+
+  const secondDesk = loadDesktop({ localStorage })
+  assert.equal(secondDesk.manuscriptDrafts.size, 0)
+  assert.equal(secondDesk.restoreDraftSnapshot(), 1)
+  assert.equal(secondDesk.manuscriptDrafts.get('novel/' + first).content, '崩溃前草稿')
+
+  secondDesk.manuscriptDrafts.clear()
+  assert.equal(secondDesk.saveDraftSnapshot(), true)
+  assert.equal(store.has('ink.drafts.v1'), false)
+})

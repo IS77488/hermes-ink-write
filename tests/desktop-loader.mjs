@@ -10,6 +10,7 @@ export function loadDesktop(bindings = {}) {
   const run = new Function(...names, code + '\nreturn { plugin, Workbench, INK_SKILLS, splitAux, modelsFor, nextAux, ' +
     'chapterNoOf, analysisFor, chunkChapters, groupFiles, chapterNav, renderMarkdown, diskPage, syncPage, ' +
     'useManuscript, manuscriptDrafts, ensureBookSession, fileURL, messageText, readBookHistory, ' +
-    'api, errorMessage, importFeedback }')
+    'api, errorMessage, importFeedback, countHan, findMatches, replaceMatch, replaceAllMatches, ' +
+    'saveDraftSnapshot, restoreDraftSnapshot }')
   return run(...Object.values(bindings))
 }

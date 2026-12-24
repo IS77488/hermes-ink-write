@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import difflib
 import json
 import sqlite3
@@ -9,8 +10,10 @@ import os
 import re
 import shutil
 import stat
+import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -21,12 +24,18 @@ router = APIRouter()
 
 
 def _load_state():
-    """ink_state.py 在插件根目录；plugin_api 是按文件路径加载的，走显式载入。"""
+    """ink_state.py 在插件根目录；plugin_api 是按文件路径加载的，按路径复用模块实例。"""
     import importlib.util
 
-    path = Path(__file__).resolve().parent.parent / "ink_state.py"
-    spec = importlib.util.spec_from_file_location("ink_state_state", path)
+    path = (Path(__file__).resolve().parent.parent / "ink_state.py").resolve()
+    cached = sys.modules.get("ink_state")
+    if cached is not None:
+        cached_file = getattr(cached, "__file__", None)
+        if cached_file and Path(cached_file).resolve() == path:
+            return cached
+    spec = importlib.util.spec_from_file_location("ink_state", path)
     module = importlib.util.module_from_spec(spec)
+    sys.modules["ink_state"] = module
     spec.loader.exec_module(module)
     return module
 
@@ -159,7 +168,7 @@ def write_file(body: dict = Body(...)) -> dict:
     book = _book_of(target, base)
     if book is not None and result["changed"]:
         files.ensure_agents(base, target)
-        if target.suffix.lower() == ".md" and prose:
+        if target.suffix.lower() == ".md" and prose and not re.search(r"\.草稿-\d+$", target.stem):
             board_note(book.name, f"已写 {target.stem} · {count} 字")
     return {"ok": True, "path": rel, "chars": count, **result}
 
@@ -217,9 +226,12 @@ def delete_entry(body: dict = Body(...)) -> dict:
             raise HTTPException(status_code=404, detail="文件不存在")
         rel = _rel(base, target)
         with files.writing(target.parent):
-            if body.get("expected_revision") and files.revision(target.read_bytes()) != body["expected_revision"]:
-                raise HTTPException(status_code=409, detail="文件已被其他程序修改，取消删除")
-            target.unlink()
+            try:
+                if body.get("expected_revision") and files.revision(target.read_bytes()) != body["expected_revision"]:
+                    raise HTTPException(status_code=409, detail="文件已被其他程序修改，取消删除")
+                target.unlink()
+            except FileNotFoundError:
+                raise HTTPException(status_code=404, detail="文件不存在") from None
             for old in files.versions(target):
                 try:
                     old.unlink()
@@ -233,7 +245,10 @@ def delete_entry(body: dict = Body(...)) -> dict:
     target = _safe(base, _book_name(book))
     if not target.is_dir():
         raise HTTPException(status_code=404, detail="这本书不存在")
-    shutil.rmtree(target)
+    try:
+        shutil.rmtree(target)
+    except PermissionError as exc:
+        raise HTTPException(status_code=409, detail="书目正被其他进程占用，请稍后重试") from exc
     return {"ok": True, "deleted": book}
 
 
@@ -343,25 +358,34 @@ def board_note(book: str, text: str, section: str = "") -> bool:
 
 
 _DOTENV_CACHE: dict[str, str] | None = None
+_DOTENV_META: tuple[str, int, int] | None = None
 
 
 def _dotenv() -> dict[str, str]:
-    """~/.hermes/.env 的键值（key_env 指向的密钥可能只在这里，不在进程环境里）。"""
+    """~/.hermes/.env 的键值（key_env 指向的密钥可能只在这里，不在进程环境里），按文件指纹自动刷新。"""
+    env_path = _home() / ".env"
+    try:
+        info = env_path.stat()
+        meta = (str(env_path), info.st_mtime_ns, info.st_size)
+    except OSError:
+        meta = (str(env_path), -1, -1)
     cached = globals().get("_DOTENV_CACHE")
-    if cached is not None:
+    if cached is not None and globals().get("_DOTENV_META") == meta:
         return cached
     values: dict[str, str] = {}
-    try:
-        text = (_home() / ".env").read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        text = ""
-    for line in text.splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, _, value = line.partition("=")
-        values[key.strip()] = value.strip().strip('"').strip("'")
+    if meta[1] >= 0:
+        try:
+            text = env_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            text = ""
+        for line in text.splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, _, value = line.partition("=")
+            values[key.strip()] = value.strip().strip('"').strip("'")
     globals()["_DOTENV_CACHE"] = values
+    globals()["_DOTENV_META"] = meta
     return values
 
 
@@ -430,6 +454,25 @@ def aux_models() -> dict:
                           for item in targets]}
 
 
+def _is_loopback(url: str) -> bool:
+    host = (urllib.parse.urlparse(url).hostname or "").lower()
+    return host in ("localhost", "::1") or host.startswith("127.")
+
+
+def _opener_for(url: str):
+    if _is_loopback(url):
+        return urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    return urllib.request.build_opener()
+
+
+def _sanitize_error(text: str, secret: str = "") -> str:
+    cleaned = " ".join(str(text or "").split())
+    if secret:
+        cleaned = cleaned.replace(secret, "***")
+    cleaned = re.sub(r"(?i)bearer\s+\S+", "Bearer ***", cleaned)
+    return cleaned[:200]
+
+
 def _direct_chat(provider_id: str, model: str, system: str, user: str,
                  max_tokens: int) -> dict[str, Any]:
     target = next((item for item in _provider_targets() if item["id"] == provider_id), None)
@@ -446,12 +489,25 @@ def _direct_chat(provider_id: str, model: str, system: str, user: str,
         "max_tokens": max_tokens,
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
     }).encode("utf-8")
+    url = target["base_url"].rstrip("/") + "/chat/completions"
     req = urllib.request.Request(
-        target["base_url"].rstrip("/") + "/chat/completions", data=payload,
+        url, data=payload,
         headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"})
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    with opener.open(req, timeout=240) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
+    opener = _opener_for(url)
+    try:
+        with opener.open(req, timeout=240) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        body_bytes = b""
+        try:
+            body_bytes = exc.read(200)
+        except Exception:
+            pass
+        snippet = _sanitize_error(body_bytes.decode("utf-8", errors="replace"), key)
+        detail = f"所选辅助模型（{provider_id}）返回 HTTP {exc.code}"
+        if snippet:
+            detail += f"：{snippet}"
+        raise HTTPException(status_code=502, detail=f"{detail}。请检查模型配置，或手动选择默认模型重试。") from exc
     text = ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
     return _parse_json_block(text)
 
@@ -480,8 +536,11 @@ def _llm_json(system: str, user: str, max_tokens: int = 1400, model: str = "") -
         except HTTPException:
             raise
         except Exception as exc:
-            raise HTTPException(status_code=502,
-                                detail="所选辅助模型调用失败。请检查模型配置，或手动选择默认模型重试。") from exc
+            reason = _sanitize_error(f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__)
+            raise HTTPException(
+                status_code=502,
+                detail=f"所选辅助模型调用失败（{reason}）。请检查模型配置，或手动选择默认模型重试。",
+            ) from exc
     base, key, default_model = _gateway()
     return _llm_json_once(base, key, default_model, system, user, max_tokens)
 
@@ -496,11 +555,12 @@ def _llm_json_once(base: str, key: str, model: str, system: str, user: str,
         "messages": [{"role": "system", "content": system},
                      {"role": "user", "content": user}],
     }).encode("utf-8")
+    url = f"{base}/v1/chat/completions"
     req = urllib.request.Request(
-        f"{base}/v1/chat/completions", data=payload,
+        url, data=payload,
         headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
     )
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    opener = _opener_for(url)
     try:
         with opener.open(req, timeout=240) as resp:
             data = json.loads(resp.read().decode("utf-8"))
@@ -539,7 +599,7 @@ def _model_list(value: Any, limit: int) -> list[str]:
     return [item.strip() for item in value if isinstance(item, str) and item.strip()][:limit]
 
 
-def _analysis_source(folder: Path, body: dict) -> tuple[int, Path, str, str]:
+def _analysis_source(folder: Path, body: dict) -> tuple[int, Path, str, str, bool]:
     try:
         chapter = int(body.get("chapter") or 0)
     except (TypeError, ValueError):
@@ -559,7 +619,80 @@ def _analysis_source(folder: Path, body: dict) -> tuple[int, Path, str, str]:
     rev = files.revision(raw)
     if body.get("expected_revision") and body["expected_revision"] != rev:
         raise HTTPException(status_code=409, detail="正文已经修改，请先重新打开本章")
-    return chapter, target, rev, text[:20000]
+    return chapter, target, rev, text[:20000], len(text) > 20000
+
+
+def _outline_file(folder: Path, chapter: int, target: Path) -> Path | None:
+    outline_root = folder / "大纲"
+    if not outline_root.is_dir():
+        return None
+    rel_parts = _rel(folder, target).split("/")
+    vol_parts = rel_parts[1:-1] if len(rel_parts) > 2 and rel_parts[0] == "正文" else []
+    exact_candidates: list[Path] = []
+    if vol_parts:
+        exact_candidates.append(outline_root.joinpath(*vol_parts, f"第{chapter:03d}章细纲.md"))
+    exact_candidates.append(outline_root / f"第{chapter:03d}章细纲.md")
+    for candidate in exact_candidates:
+        if candidate.is_file():
+            return candidate
+    vol_prefix = "/".join(vol_parts)
+    matches: list[tuple[int, int, str, Path]] = []
+    for path, _ in files.iter_text_files(outline_root):
+        if path.suffix.lower() != ".md" or state._chapter_no(path.stem) != chapter:
+            continue
+        rel = path.relative_to(outline_root).as_posix()
+        same_vol = 0 if (vol_prefix and rel.startswith(vol_prefix + "/")) else 1
+        has_label = 0 if "细纲" in path.stem else 1
+        matches.append((same_vol, has_label, rel, path))
+    matches.sort()
+    return matches[0][3] if matches else None
+
+
+def _review_continuity_text(folder: Path, limit: int = 4000) -> str:
+    ledger_path = folder / state.CONTINUITY_JSON
+    if ledger_path.is_file():
+        try:
+            ledger = state.load_continuity(folder)
+        except ValueError:
+            ledger = None
+        if ledger:
+            lines: list[str] = []
+            try:
+                constraints = state.hard_constraints(folder)
+            except OSError:
+                constraints = []
+            if constraints:
+                lines.append("## 硬约束（设定/）")
+                for row in constraints:
+                    lines.append(f"- {row['text']}（{row['file']}）")
+            facts = [r for r in ledger.get("facts", []) if str(r.get("text") or "").strip()]
+            if facts:
+                lines.append("## 既定事实")
+                for row in sorted(facts, key=lambda item: state._chapter_no(item.get("chapter"))):
+                    lines.append(f"- 第{state._chapter_no(row.get('chapter'))}章 · {row.get('text')}")
+            hooks = [r for r in ledger.get("foreshadows", []) if r.get("status") == "planted"]
+            if hooks:
+                lines.append("## 未回收伏笔")
+                for row in sorted(hooks, key=lambda item: state._chapter_no(item.get("chapter"))):
+                    plan = f" → {row['plan']}" if row.get("plan") else ""
+                    lines.append(f"- `{row.get('id')}` 第{state._chapter_no(row.get('chapter'))}章 · {row.get('text')}{plan}")
+            held = [r for r in ledger.get("possessions", []) if r.get("status") == "held"]
+            if held:
+                lines.append("## 未失去的持有物")
+                for row in held:
+                    owner = f"{row.get('owner')} · " if row.get("owner") else ""
+                    lines.append(f"- `{row.get('id')}` {owner}{row.get('item') or row.get('text')}")
+            promises = [r for r in ledger.get("promises", []) if r.get("status") == "open"]
+            if promises:
+                lines.append("## 未兑现的承诺")
+                for row in promises:
+                    who = f"{row.get('maker') or '?'} → {row.get('to') or '?'}：" if (row.get("maker") or row.get("to")) else ""
+                    lines.append(f"- `{row.get('id')}` {who}{row.get('text')}")
+            return "\n".join(lines)[:limit]
+    continuity = folder / state.CONTINUITY_MD
+    if continuity.is_file():
+        return continuity.read_text(encoding="utf-8", errors="replace")[:limit]
+    return ""
 
 
 def _save_analysis(folder: Path, key: str, entry: dict, target: Path, revision: str) -> list:
@@ -600,15 +733,15 @@ def review(body: dict = Body(...)) -> dict:
     """定性审校：产出 observations（可追溯意见），不判通过/失败。"""
     ws = str(body.get("ws") or "novel")
     folder = _book_dir(ws, str(body.get("book") or ""))
-    chapter, target, revision, text = _analysis_source(folder, body)
+    chapter, target, revision, text, truncated = _analysis_source(folder, body)
 
-    continuity = folder / state.CONTINUITY_MD
-    outline = folder / "大纲" / f"第{chapter:03d}章细纲.md"
+    continuity_text = _review_continuity_text(folder, 4000)
+    outline = _outline_file(folder, chapter, target)
     parts = [f"【第{chapter}章正文】\n{text}"]
-    if continuity.is_file():
-        parts.append("【连续性账本】\n" + continuity.read_text(encoding="utf-8")[:4000])
-    if outline.is_file():
-        parts.append("【本章细纲】\n" + outline.read_text(encoding="utf-8")[:4000])
+    if continuity_text:
+        parts.append("【连续性账本】\n" + continuity_text)
+    if outline is not None:
+        parts.append("【本章细纲】\n" + outline.read_text(encoding="utf-8", errors="replace")[:4000])
     if chapter > 1:
         recap = _state_call(state.render_recap_md, folder, _state_call(state.load_summaries, folder),
                             before=chapter)
@@ -646,8 +779,10 @@ def review(body: dict = Body(...)) -> dict:
         "overall": _model_text(result.get("overall")),
         "updated": time.strftime("%Y-%m-%d %H:%M"),
     }
+    if truncated:
+        entry["truncated"] = True
     _save_analysis(folder, state.REVIEW_JSON, entry, target, revision)
-    return {"ok": True, **entry}
+    return {"ok": True, **entry, "truncated": truncated}
 
 
 PACING_SYSTEM = "你是网文节奏分析员。按 1-10 给分，只输出严格 JSON。"
@@ -672,7 +807,7 @@ def pacing(body: dict = Body(...)) -> dict:
     """节奏打分（一次 LLM）+ 四条规则检测，存 追踪/节奏.json。"""
     ws = str(body.get("ws") or "novel")
     folder = _book_dir(ws, str(body.get("book") or ""))
-    chapter, target, revision, text = _analysis_source(folder, body)
+    chapter, target, revision, text, truncated = _analysis_source(folder, body)
 
     result = _llm_json(
         PACING_SYSTEM,
@@ -710,8 +845,10 @@ def pacing(body: dict = Body(...)) -> dict:
         "notes": str(result.get("notes") or ""),
         "updated": time.strftime("%Y-%m-%d %H:%M"),
     }
+    if truncated:
+        entry["truncated"] = True
     rows = _save_analysis(folder, state.PACING_JSON, entry, target, revision)
-    return {"ok": True, "entry": entry, "problems": _pacing_problems(rows),
+    return {"ok": True, "entry": entry, "truncated": truncated, "problems": _pacing_problems(rows),
             "curve": [{"chapter": int(r.get("chapter") or 0), "tension": int(r.get("tension") or 0)} for r in rows]}
 
 
@@ -782,15 +919,14 @@ def usage(session: str = Query(...)) -> dict:
     if not db.is_file():
         raise HTTPException(status_code=404, detail="state.db missing")
     try:
-        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
-        con.row_factory = sqlite3.Row
-        rows = list(con.execute(
-            "select model, billing_provider, sum(api_call_count) calls, sum(input_tokens) input_tokens,"
-            " sum(output_tokens) output_tokens, sum(cache_read_tokens) cache_read_tokens,"
-            " sum(estimated_cost_usd) cost from session_model_usage where session_id=? group by model, billing_provider",
-            (session,),
-        ))
-        con.close()
+        with contextlib.closing(sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=3)) as con:
+            con.row_factory = sqlite3.Row
+            rows = list(con.execute(
+                "select model, billing_provider, sum(api_call_count) calls, sum(input_tokens) input_tokens,"
+                " sum(output_tokens) output_tokens, sum(cache_read_tokens) cache_read_tokens,"
+                " sum(estimated_cost_usd) cost from session_model_usage where session_id=? group by model, billing_provider",
+                (session,),
+            ))
     except sqlite3.Error as exc:
         raise HTTPException(status_code=502, detail=f"读 usage 失败：{exc}") from exc
 
@@ -1060,14 +1196,15 @@ def chat(body: dict = Body(...)) -> dict:
         ],
     }).encode("utf-8")
 
+    url = f"{base}/v1/chat/completions"
     req = urllib.request.Request(
-        f"{base}/v1/chat/completions",
+        url,
         data=payload,
         headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
     )
     started = time.time()
     try:
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        opener = _opener_for(url)
         with opener.open(req, timeout=300) as resp:
             data = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
@@ -1104,13 +1241,22 @@ def _browse_places() -> list[dict[str, str]]:
         except OSError:
             continue
     if os.name == "nt":
-        for letter in "CDEFGHIJKLMNOPQRSTUVWXYZ":
-            drive = Path(f"{letter}:\\")
+        drives: list[str] = []
+        if hasattr(os, "listdrives"):
             try:
-                if drive.exists():
-                    places.append({"name": f"{letter}:", "path": str(drive)})
+                drives = list(os.listdrives())
             except OSError:
-                continue
+                drives = []
+        if not drives:
+            try:
+                import ctypes
+                mask = ctypes.windll.kernel32.GetLogicalDrives()
+                drives = [f"{chr(65 + i)}:\\" for i in range(26) if mask & (1 << i)]
+            except Exception:
+                drives = [f"{letter}:\\" for letter in "CDEFGHIJKLMNOPQRSTUVWXYZ" if Path(f"{letter}:\\").exists()]
+        for drive in drives:
+            label = drive.rstrip("\\")
+            places.append({"name": label, "path": drive})
     else:
         places.append({"name": "/", "path": "/"})
     return places

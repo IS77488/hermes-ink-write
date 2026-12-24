@@ -188,3 +188,25 @@ def test_two_writers_cannot_replace_the_same_revision(desk):
     assert sum(bool(r.get("ok")) for r in results) == 1
     assert "已改变" in next(r["error"] for r in results if "error" in r)
     assert len(desk.files.versions(desk.base / CHAPTER)) == 1
+
+
+def test_replace_invalid_backref_leaves_all_files_untouched(desk):
+    desk.tool("write", path="月港/正文/第001章.md", content="灯塔")
+    desk.tool("write", path="月港/正文/第002章.md", content="灯塔")
+    out = desk.tool("replace", book="月港", pattern="灯塔", replacement=r"\9", dry_run=False)
+    assert "error" in out and "bad replacement" in out["error"]
+    assert desk.tool("read", path="月港/正文/第001章.md")["content"] == "灯塔"
+    assert desk.tool("read", path="月港/正文/第002章.md")["content"] == "灯塔"
+
+
+def test_cross_book_path_rejected_instead_of_nested(desk):
+    desk.tool("write", path="月港/正文/第001章.md", content="月")
+    desk.tool("write", path="雪城/正文/第001章.md", content="雪")
+    out = desk.tool("write", book="月港", path="雪城/正文/第001章.md", content="混")
+    assert "error" in out and "雪城" in out["error"]
+    assert not (desk.book / "雪城").exists()
+    assert desk.tool("read", path="雪城/正文/第001章.md")["content"] == "雪"
+
+
+def test_han_count_covers_cjk_unified_tail(desk):
+    assert desk.files.han_count("测试\u9fff") == 3

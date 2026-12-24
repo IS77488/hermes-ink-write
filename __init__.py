@@ -6,6 +6,7 @@ import fnmatch
 import json
 import logging
 import re
+import sys
 from functools import cache, partial
 from itertools import zip_longest
 from pathlib import Path
@@ -154,7 +155,8 @@ def _search_or_replace(base: Path, action: str, args: dict) -> str:
     if not isinstance(replacement, str):
         raise ValueError("replacement must be a string")
     dry_run = args.get("dry_run", True) is not False
-    changed, skipped = [], []
+    planned, changed, skipped = [], [], []
+    # Pass 1: read and validate every regex replacement before touching disk.
     for path, rel in candidates:
         try:
             raw = path.read_bytes()
@@ -162,7 +164,10 @@ def _search_or_replace(base: Path, action: str, args: dict) -> str:
         except (OSError, UnicodeError) as exc:
             skipped.append({"path": rel, "reason": str(exc)})
             continue
-        new_text, count = rx.subn(replacement, text)
+        try:
+            new_text, count = rx.subn(replacement, text)
+        except re.error as exc:
+            raise ValueError(f"bad replacement: {exc}") from exc
         if count == 0 or new_text == text:
             continue
         preview = []
@@ -171,6 +176,9 @@ def _search_or_replace(base: Path, action: str, args: dict) -> str:
                 preview.append({"before": before[:160], "after": after[:160]})
                 if len(preview) >= 3:
                     break
+        planned.append((path, rel, raw, new_text, count, preview))
+    # Pass 2: apply writes only after all candidates validated cleanly.
+    for path, rel, raw, new_text, count, preview in planned:
         row = {"path": rel, "hits": count, "preview": preview}
         if not dry_run:
             try:
@@ -188,12 +196,18 @@ def _search_or_replace(base: Path, action: str, args: dict) -> str:
 
 @cache
 def _state_module():
-    """按文件路径加载，兼容 Hermes 的独立插件加载器。"""
+    """按文件路径加载，兼容 Hermes 的独立插件加载器，并按路径复用模块实例。"""
     import importlib.util
 
-    path = Path(__file__).resolve().parent / "ink_state.py"
-    spec = importlib.util.spec_from_file_location("ink_state_state", path)
+    path = (Path(__file__).resolve().parent / "ink_state.py").resolve()
+    cached = sys.modules.get("ink_state")
+    if cached is not None:
+        cached_file = getattr(cached, "__file__", None)
+        if cached_file and Path(cached_file).resolve() == path:
+            return cached
+    spec = importlib.util.spec_from_file_location("ink_state", path)
     module = importlib.util.module_from_spec(spec)
+    sys.modules["ink_state"] = module
     spec.loader.exec_module(module)
     return module
 
@@ -259,8 +273,10 @@ def ink_workspace(args: dict, *, get_cwd=None, **kwargs) -> str:
         rel = str(args.get("path") or "").strip().replace("\\", "/").lstrip("/")
         if args.get("book") and rel:
             book = files.book_name(args["book"])
-            head = rel.partition("/")[0]
+            head, sep, _ = rel.partition("/")
             if head != book:
+                if sep and (base / head).is_dir():
+                    raise ValueError(f"路径属于其他书目「{head}」，与当前书目「{book}」不一致")
                 rel = f"{book}/{rel}"
         target = _safe(base, rel)
         if args.get("book") and rel and _safe(base, book) not in target.parents:
@@ -344,15 +360,69 @@ def _novel_root() -> Path:
 
 
 def _continuity_context(book: Path) -> str:
-    file = book / "追踪" / "上下文.md"
+    state = _state_module()
+    sections: list[str] = []
+
+    notes_file = book / "追踪" / "上下文.md"
     try:
-        with file.open(encoding="utf-8-sig", errors="replace") as handle:
-            text = handle.read(_TRACKING_LIMIT)
+        with notes_file.open(encoding="utf-8-sig", errors="replace") as handle:
+            notes = handle.read(3000).strip()
+        if notes:
+            sections.append(notes)
     except OSError:
+        pass
+
+    try:
+        constraints = state.hard_constraints(book)
+    except OSError:
+        constraints = []
+    if constraints:
+        lines = ["### 硬约束（来自 设定/）"]
+        for row in constraints[:20]:
+            lines.append(f"- {row['text']}（{row['file']}）")
+        sections.append("\n".join(lines))
+
+    ledger_path = book / state.CONTINUITY_JSON
+    if ledger_path.is_file():
+        try:
+            ledger = state.load_continuity(book)
+        except ValueError:
+            ledger = None
+        if ledger:
+            ledger_lines: list[str] = []
+            facts = [r for r in ledger.get("facts", []) if str(r.get("text") or "").strip()]
+            if facts:
+                ledger_lines.append("### 既定事实")
+                for row in sorted(facts, key=lambda item: state._chapter_no(item.get("chapter"))):
+                    ledger_lines.append(f"- 第{state._chapter_no(row.get('chapter'))}章 · {row.get('text')}")
+            hooks = [r for r in ledger.get("foreshadows", []) if r.get("status") == "planted"]
+            if hooks:
+                ledger_lines.append("### 未回收伏笔")
+                for row in sorted(hooks, key=lambda item: state._chapter_no(item.get("chapter"))):
+                    plan = f" → {row['plan']}" if row.get("plan") else ""
+                    ledger_lines.append(f"- `{row.get('id')}` 第{state._chapter_no(row.get('chapter'))}章 · {row.get('text')}{plan}")
+            held = [r for r in ledger.get("possessions", []) if r.get("status") == "held"]
+            if held:
+                ledger_lines.append("### 未失去的持有物")
+                for row in held:
+                    owner = f"{row.get('owner')} · " if row.get("owner") else ""
+                    ledger_lines.append(f"- `{row.get('id')}` {owner}{row.get('item') or row.get('text')}")
+            promises = [r for r in ledger.get("promises", []) if r.get("status") == "open"]
+            if promises:
+                ledger_lines.append("### 未兑现的承诺")
+                for row in promises:
+                    who = f"{row.get('maker') or '?'} → {row.get('to') or '?'}：" if (row.get("maker") or row.get("to")) else ""
+                    ledger_lines.append(f"- `{row.get('id')}` {who}{row.get('text')}")
+            if ledger_lines:
+                sections.append("\n".join(ledger_lines))
+
+    if not sections:
         return ""
-    chapters = _state_module()._chapter_files(book)
+    chapters = state._chapter_files(book)
     tail = "、".join(chapter.stem for chapter in chapters[-3:]) or "（还没有正文）"
-    return f"[ink 连续性上下文] 当前书：{book.name}\n最近章节：{tail}\n\n{text}"
+    header = f"[ink 连续性上下文] 当前书：{book.name}\n最近章节：{tail}\n\n"
+    body = "\n\n".join(sections)
+    return (header + body)[:_TRACKING_LIMIT]
 
 
 def _pre_llm_call(session_id: str = "", user_message: str = "", task_id: str = "", *, get_cwd=None, **kwargs):

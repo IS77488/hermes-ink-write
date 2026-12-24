@@ -100,3 +100,93 @@ def test_invalid_model_fields_keep_existing_records(desk, client, monkeypatch, r
     monkeypatch.setattr(desk.api, "_llm_json", lambda *_: reply)
     assert client.post(route, json={"book": "月港", "chapter": 1}).status_code == 502
     assert before == {p.name: p.read_bytes() for p in (desk.book / "追踪").glob("*.*")}
+
+
+def test_proxy_selection_for_loopback_and_external(desk, monkeypatch):
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:8888")
+    assert desk.api._is_loopback("http://127.0.0.1:8642/v1/chat/completions") is True
+    assert desk.api._is_loopback("http://localhost:11434/v1") is True
+    assert desk.api._is_loopback("http://[::1]:8000/v1") is True
+    assert desk.api._is_loopback("https://api.openai.com/v1/chat/completions") is False
+    loopback_opener = desk.api._opener_for("http://127.0.0.1:8642/v1")
+    external_opener = desk.api._opener_for("https://api.openai.com/v1")
+    assert not any(h.__class__.__name__ == "ProxyHandler" and h.proxies for h in loopback_opener.handlers)
+    assert any(h.__class__.__name__ == "ProxyHandler" and h.proxies.get("https") for h in external_opener.handlers)
+
+
+def test_direct_chat_surfaces_sanitized_http_error(desk, monkeypatch):
+    import io
+    import urllib.error
+
+    desk.home.mkdir(parents=True, exist_ok=True)
+    secret = "sk-very-secret-test-token-123"
+    (desk.home / "config.yaml").write_text(f"""
+providers:
+  demo:
+    base_url: https://example.invalid/v1
+    api_key: {secret}
+    model: test-model
+""", encoding="utf-8")
+
+    class FailingOpener:
+        def open(self, req, timeout=240):
+            raise urllib.error.HTTPError(
+                req.full_url, 401, "Unauthorized", {},
+                io.BytesIO(f"bad key {secret} with Bearer abcdef".encode("utf-8")),
+            )
+
+    monkeypatch.setattr(desk.api, "_opener_for", lambda _url: FailingOpener())
+    with pytest.raises(desk.api.HTTPException) as exc:
+        desk.call_model("sys", "usr", model="demo|test-model")
+    assert exc.value.status_code == 502
+    assert "401" in exc.value.detail
+    assert secret not in exc.value.detail
+    assert "abcdef" not in exc.value.detail
+
+
+def test_dotenv_cache_refreshes_on_file_change(desk):
+    import os
+
+    desk.home.mkdir(parents=True, exist_ok=True)
+    env_file = desk.home / ".env"
+    env_file.write_text("INK_TEST_KEY=first\n", encoding="utf-8")
+    assert desk.api._dotenv()["INK_TEST_KEY"] == "first"
+    env_file.write_text("INK_TEST_KEY=second-value\n", encoding="utf-8")
+    info = env_file.stat()
+    os.utime(env_file, ns=(info.st_atime_ns, info.st_mtime_ns + 10_000_000))
+    assert desk.api._dotenv()["INK_TEST_KEY"] == "second-value"
+
+
+def test_review_outline_discovery_active_ledger_and_truncation(desk, client, monkeypatch):
+    chapter_path = "月港/正文/第一卷/第001章.md"
+    desk.tool("write", path=chapter_path, content="甲" * 20500)
+    desk.tool("write", path="月港/大纲/第一卷/第1章-细纲.md", content="细纲要点：码头夜雾")
+    desk.tool("write", path="月港/设定/世界观.md", content="⚠ 海水退潮时禁止渡海")
+    desk.tool("track", book="月港", chapter=1, kind="fact", text="灯塔没有看守")
+    hook = desk.tool("track", book="月港", chapter=1, kind="foreshadow", text="旧船票")["entry"]["id"]
+    desk.tool("track", book="月港", chapter=1, kind="foreshadow", id=hook, status="resolved")
+    desk.tool("track", book="月港", chapter=1, kind="foreshadow", text="新出现的银铃")
+
+    captured = {}
+
+    def mock(system, prompt, *_):
+        captured["prompt"] = prompt
+        return {"observations": [], "overall": "OK"}
+
+    monkeypatch.setattr(desk.api, "_llm_json", mock)
+    resp = client.post("/review", json={"book": "月港", "chapter": 1, "path": chapter_path})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["truncated"] is True
+    assert "码头夜雾" in captured["prompt"]
+    assert "海水退潮时禁止渡海" in captured["prompt"]
+    assert "灯塔没有看守" in captured["prompt"]
+    assert "新出现的银铃" in captured["prompt"]
+    assert "旧船票" not in captured["prompt"]
+
+
+def test_usage_handles_corrupt_db_cleanly(desk, client):
+    desk.home.mkdir(parents=True, exist_ok=True)
+    (desk.home / "state.db").write_text("not a sqlite db", encoding="utf-8")
+    resp = client.get("/usage", params={"session": "s1"})
+    assert resp.status_code == 502
