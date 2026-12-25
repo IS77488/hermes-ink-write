@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readdirSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import test from 'node:test'
 import { loadDesktop } from './desktop-loader.mjs'
 
@@ -399,9 +399,9 @@ test('findMatches / replaceMatch / replaceAllMatches 精确匹配并保持不区
   const one = replaceMatch(text, hits[1], 'Beta')
   assert.equal(one.content, 'Alpha 灯塔 Beta ALPHA')
   assert.equal(one.nextCursor, hits[1].start + 4)
-  const all = replaceAllMatches(text, 'alpha', 'Omega')
-  assert.equal(all.count, 3)
-  assert.equal(all.content, 'Omega 灯塔 Omega Omega')
+  const all = replaceAllMatches('Alpha 灯塔 alpha 尾声', 'alpha', 'Omega')
+  assert.equal(all.count, 2)
+  assert.equal(all.content, 'Omega 灯塔 Omega 尾声')
 })
 
 test('草稿快照可跨实例恢复并在保存后清除', () => {
@@ -456,4 +456,50 @@ test('extractSessionRoute 与 ensureBookSession 区分新建与恢复会话的�
   const created = await desk.ensureBookSession('雪城', '/novel/雪城', '')
   assert.equal(created.fresh, true)
   assert.equal(created.resumedRoute, null)
+})
+
+test('desktop/src 每个模块都能独立解析，核心组件与 inkIcon 均位于模块顶层', () => {
+  const srcDir = new URL('../desktop/src/', import.meta.url)
+  const files = readdirSync(srcDir).filter(name => name.endsWith('.js')).sort()
+  assert.ok(files.length >= 7)
+  for (const name of files) {
+    const code = readFileSync(new URL(name, srcDir), 'utf8').replace(/^export default /m, 'const _default = ')
+    assert.doesNotThrow(() => new Function(code), `模块 ${name} 无法独立解析，可能存在跨文件截断`)
+  }
+  const desk = loadDesktop({ jsx: (type, props) => ({ type, props }) })
+  for (const key of ['inkIcon', 'ProjectFileNav', 'ReferenceNav', 'ToolPanel', 'ChatLog', 'FindReplaceBar', 'BrowseDialog', 'Workbench']) {
+    assert.equal(typeof desk[key], 'function', `${key} 应位于模块顶层`)
+  }
+  assert.equal(desk.inkIcon('pen').type, 'svg')
+})
+
+test('Workbench 顶层渲染烟雾测试（不触发 ReferenceError）', () => {
+  const slots = []
+  let idx = 0
+  const noop = () => {}
+  const events = { addEventListener: noop, removeEventListener: noop }
+  const jsx = (type, props, key) => ({ type, props, key })
+  const desk = loadDesktop({
+    jsx,
+    jsxs: jsx,
+    host: { rest: async () => ({ entries: [] }), request: async () => ({}), onEvent: () => noop, navigate: noop },
+    window: { ...events, confirm: () => true },
+    document: events,
+    localStorage: { getItem: () => null, setItem: noop, removeItem: noop },
+    useState(init) {
+      const i = idx++
+      if (!(i in slots)) slots[i] = typeof init === 'function' ? init() : init
+      return [slots[i], noop]
+    },
+    useRef(init) {
+      const i = idx++
+      return (slots[i] ??= { current: init })
+    },
+    useCallback: fn => fn,
+    useMemo: fn => fn(),
+    useEffect: noop
+  })
+  const tree = desk.Workbench()
+  assert.equal(tree.type, 'div')
+  assert.equal(tree.props.className, 'ink-host')
 })

@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## 0.9.8 — 2026-12-25
+
+### 修复
+- 修复 `v0.9.7` 拆分 `desktop/src/` 时的作用域切分错误：`desktop/src/helpers.js` 中 `replaceAllMatches()` 补回 `out += text.slice(cursor)` 与函数收尾，恢复 `inkIcon()` 在模块顶层作用域，解决桌面写作台渲染报 `ReferenceError: inkIcon is not defined`；清理 `desktop/src/markdown.js` 顶部残留收尾行并重新构建 `desktop/plugin.js`。
+- 新增 `desktop/src/*.js` 逐模块独立语法校验、`replaceAllMatches` 尾部文本保留断言以及 `Workbench()` 渲染烟雾测试，防止跨文件截断或顶层符号缺失再次漏过检查。
+
 ## 0.9.7 — 2026-12-25
 
 ### 桌面端模块化与会话同步

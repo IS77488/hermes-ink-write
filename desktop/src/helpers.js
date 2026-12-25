@@ -151,6 +151,9 @@ function replaceAllMatches(text, query, replacement) {
     out += text.slice(cursor, hit.start) + rep
     cursor = hit.end
   }
+  out += text.slice(cursor)
+  return { content: out, count: hits.length }
+}
 
 
 function inkIcon(name, size = 15) {

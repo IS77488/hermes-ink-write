@@ -1,6 +1,3 @@
-return { content: out, count: hits.length }
-}
-
 const escapeHtml = text =>
   text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 

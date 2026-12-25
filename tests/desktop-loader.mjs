@@ -11,6 +11,7 @@ export function loadDesktop(bindings = {}) {
     'chapterNoOf, analysisFor, chunkChapters, groupFiles, chapterNav, renderMarkdown, diskPage, syncPage, ' +
     'useManuscript, manuscriptDrafts, extractSessionRoute, ensureBookSession, fileURL, messageText, readBookHistory, ' +
     'api, errorMessage, importFeedback, countHan, findMatches, replaceMatch, replaceAllMatches, ' +
-    'saveDraftSnapshot, restoreDraftSnapshot }')
+    'saveDraftSnapshot, restoreDraftSnapshot, inkIcon, ProjectFileNav, ReferenceNav, ToolPanel, ChatLog, ' +
+    'FindReplaceBar, BrowseDialog }')
   return run(...Object.values(bindings))
 }
