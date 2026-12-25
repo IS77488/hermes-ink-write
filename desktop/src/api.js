@@ -167,7 +167,11 @@ function apiError(err) {
 }
 
 function errorMessage(err) {
-  return apiError(err).reason
+  const { status, message, reason } = apiError(err)
+  if ((status === 404 || !status) && /plugin not found/i.test(message || reason)) {
+    return '当前聚焦的智能体/连接未启用 Ink 插件（Plugin not found），请先在左侧切换到已启用 Ink 的智能体会话后再点刷新。'
+  }
+  return reason
 }
 
 function importFeedback(err) {

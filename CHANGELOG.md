@@ -1,10 +1,14 @@
 # CHANGELOG
 
-## 0.9.8 — 2026-12-25
+## 0.9.8 — 2026-12-26
 
 ### 修复
 - 修复 `v0.9.7` 拆分 `desktop/src/` 时的作用域切分错误：`desktop/src/helpers.js` 中 `replaceAllMatches()` 补回 `out += text.slice(cursor)` 与函数收尾，恢复 `inkIcon()` 在模块顶层作用域，解决桌面写作台渲染报 `ReferenceError: inkIcon is not defined`；清理 `desktop/src/markdown.js` 顶部残留收尾行并重新构建 `desktop/plugin.js`。
 - 新增 `desktop/src/*.js` 逐模块独立语法校验、`replaceAllMatches` 尾部文本保留断言以及 `Workbench()` 渲染烟雾测试，防止跨文件截断或顶层符号缺失再次漏过检查。
+- 桌面端右栏会话建连遇到网关尚未就绪的瞬态错误（如 `Hermes gateway is not connected`、`timed out connecting`、`ECONNREFUSED`、`gateway starting`）时，自动按退避间隔（2s / 3s / 5s / 8s / 10s / 12s）重试并在恢复后清除错误提示；卸载或切换会话时自动清理定时器。
+- 聊天头部会话错误提示新增手动「重试」按钮，方便在重连期间立即重新发起建连。
+- 优化 `errorMessage()` 对 `404 / Plugin not found` 错误的中文提示，明确引导切换至已启用 Ink 插件的智能体会话后再刷新，避免误伤普通资源 404 或非 404 错误。
+- 新增 `Plugin not found` 错误提示以及网关重连自动重试与手动「重试」按钮的回归测试。
 
 ## 0.9.7 — 2026-12-25
 

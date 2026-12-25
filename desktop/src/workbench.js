@@ -149,6 +149,7 @@ function Workbench() {
   const [newBookOpen, setNewBookOpen] = useState(false)
   const [newBookName, setNewBookName] = useState('')
   const [sessionError, setSessionError] = useState(null)
+  const [sessionRetryTick, setSessionRetryTick] = useState(0)
   const [waited, setWaited] = useState(0)
   const chatRef = useRef(null)
   const rootRef2 = useRef('')
@@ -470,6 +471,9 @@ function Workbench() {
 
   useEffect(() => {
     const id = ++sessionEpoch.current
+    const RETRY_DELAYS = [2000, 3000, 5000, 8000, 10000, 12000]
+    let retryTimer = null
+    let retryAttempt = 0
     setSessionError(null)
     setSessionId('')
     setStoredSession('')
@@ -479,13 +483,14 @@ function Workbench() {
     setStreamText('')
     setModelBusy(false)
     if (!sessionOwner) return
-    void (async () => {
+    const connectSession = async () => {
       try {
         const root = rootRef2.current
         const isReference = sessionOwner === REFERENCE_SESSION_KEY
         const cwd = root && !isReference ? root + '/' + sessionOwner : (root || undefined)
         const record = await ensureBookSession(sessionOwner, cwd, sessionProfile)
         if (id !== sessionEpoch.current) return
+        setSessionError(null)
         try {
           const history = await readBookHistory(record.runtime)
           if (id !== sessionEpoch.current) return
@@ -514,14 +519,26 @@ function Workbench() {
           }
         }
       } catch (err) {
-        if (id === sessionEpoch.current) setSessionError('会话建立失败：' + errorMessage(err))
+        if (id !== sessionEpoch.current) return
+        const msg = errorMessage(err)
+        if (/gateway is not connected|not connected|timed out connecting|econnrefused|gateway starting/i.test(msg) && retryAttempt < RETRY_DELAYS.length) {
+          const delay = RETRY_DELAYS[retryAttempt++]
+          setSessionError('网关重连中，稍后自动重试…（' + msg + '）')
+          retryTimer = setTimeout(() => {
+            if (id === sessionEpoch.current) void connectSession()
+          }, delay)
+          return
+        }
+        setSessionError('会话建立失败：' + msg)
       }
-    })()
+    }
+    void connectSession()
     return () => {
       sessionEpoch.current++
+      if (retryTimer) clearTimeout(retryTimer)
       clearInterval(chatTicker.current)
     }
-  }, [sessionOwner, sessionProfile, modelKey])
+  }, [sessionOwner, sessionProfile, modelKey, sessionRetryTick])
 
   // 智能体（profile）列表：写作台会话建在谁名下，由右栏「智能体」下拉决定。
   useEffect(() => {
@@ -1644,7 +1661,22 @@ function Workbench() {
                       : null
                   ]
                 }),
-                sessionError !== null ? jsx('span', { className: 'ink-chat-warn', children: sessionError }) : null
+                sessionError !== null
+                  ? jsxs('span', {
+                      className: 'ink-chat-warn',
+                      children: [
+                        sessionError,
+                        ' ',
+                        jsx('button', {
+                          type: 'button',
+                          className: 'ink-btn ink-btn-ghost',
+                          style: { padding: '0 6px', fontSize: '12px', marginLeft: '4px' },
+                          onClick: () => setSessionRetryTick(n => n + 1),
+                          children: '重试'
+                        })
+                      ]
+                    })
+                  : null
               ]
             }),
             jsx(ChatLog, { messages, sending, streamText, waited, chatRef }),

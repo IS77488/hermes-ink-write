@@ -503,3 +503,177 @@ test('Workbench 顶层渲染烟雾测试（不触发 ReferenceError）', () => {
   assert.equal(tree.type, 'div')
   assert.equal(tree.props.className, 'ink-host')
 })
+
+test('errorMessage 对 404 / Plugin not found 返回中文引导且不误伤普通 404 或其他状态码', () => {
+  const { errorMessage } = loadDesktop()
+  const friendly = '当前聚焦的智能体/连接未启用 Ink 插件（Plugin not found），请先在左侧切换到已启用 Ink 的智能体会话后再点刷新。'
+  for (const err of [
+    ipcError(404, '{"detail":"Plugin not found"}'),
+    new Error('HTTP 404 Not Found: {"detail":"Plugin not found"}'),
+    Object.assign(new Error('Plugin not found'), { status: 404 }),
+    { status: 404, detail: 'plugin not found' },
+    new Error('Plugin not found')
+  ]) {
+    assert.equal(errorMessage(err), friendly)
+  }
+  assert.equal(errorMessage(ipcError(404, '{"detail":"找不到该素材"}')), '找不到该素材')
+  assert.equal(errorMessage(ipcError(500, '{"detail":"Plugin not found"}')), 'Plugin not found')
+})
+
+test('Workbench 会话建连遇到网关未连接时自动重试并在恢复后清除错误，同时渲染可点击的重试按钮', async () => {
+  const slots = []
+  const effectDeps = []
+  const cleanups = []
+  const pendingEffects = []
+  const scheduled = []
+  let idx = 0
+  let effectIdx = 0
+  let attempts = 0
+  const noop = () => {}
+  const events = { addEventListener: noop, removeEventListener: noop }
+  const jsx = (type, props, key) => ({ type, props, key })
+  const findNodes = (node, pred, out = []) => {
+    if (!node || typeof node !== 'object') return out
+    if (Array.isArray(node)) {
+      for (const item of node) findNodes(item, pred, out)
+      return out
+    }
+    if (pred(node)) out.push(node)
+    if (node.props && node.props.children) findNodes(node.props.children, pred, out)
+    return out
+  }
+
+  let rerender = false
+  const host = {
+    rest: async () => ({ entries: [] }),
+    async request(method) {
+      if (method === 'session.create') {
+        attempts += 1
+        if (attempts === 1) throw new Error('Hermes gateway is not connected')
+        return { session_id: 'rt-ok', stored_session_id: 'st-ok' }
+      }
+      if (method === 'session.history') return { messages: [] }
+      return {}
+    },
+    onEvent: () => noop,
+    navigate: noop
+  }
+  const desk = loadDesktop({
+    jsx,
+    jsxs: jsx,
+    host,
+    window: { ...events, confirm: () => true },
+    document: { ...events, getElementById: () => null, createElement: () => ({ id: '', textContent: '' }), head: { appendChild: noop } },
+    localStorage: { getItem: () => null, setItem: noop, removeItem: noop },
+    setTimeout(fn, delay) {
+      const handle = { fn, delay, cleared: false }
+      scheduled.push(handle)
+      return handle
+    },
+    clearTimeout(handle) {
+      if (handle) handle.cleared = true
+    },
+    useState(init) {
+      const i = idx++
+      if (!(i in slots)) slots[i] = typeof init === 'function' ? init() : init
+      const setState = val => {
+        slots[i] = typeof val === 'function' ? val(slots[i]) : val
+        rerender = true
+      }
+      return [slots[i], setState]
+    },
+    useRef(init) {
+      const i = idx++
+      return (slots[i] ??= { current: init })
+    },
+    useCallback: fn => fn,
+    useMemo: fn => fn(),
+    useEffect(fn, deps) {
+      const i = effectIdx++
+      const prev = effectDeps[i]
+      const changed = !prev || !deps || deps.length !== prev.length || deps.some((v, k) => !Object.is(v, prev[k]))
+      if (changed) {
+        effectDeps[i] = deps
+        pendingEffects.push({ i, fn })
+      }
+    }
+  })
+
+  const render = () => {
+    idx = 0
+    effectIdx = 0
+    rerender = false
+    const tree = desk.Workbench()
+    const effects = pendingEffects.splice(0)
+    for (const { i, fn } of effects) {
+      if (cleanups[i]) cleanups[i]()
+      const ret = fn()
+      cleanups[i] = typeof ret === 'function' ? ret : null
+    }
+    return tree
+  }
+  const flush = async () => {
+    for (let k = 0; k < 6; k++) await Promise.resolve()
+  }
+
+  let tree = render()
+  // 找到 book 并触发建连（初始渲染无 book，通过手动传入或模拟 sessionOwner = '月港'）
+  // 直接通过状态槽设置 book 与 leftView 为 reference（sessionOwner = REFERENCE_SESSION_KEY）
+  const refButtons = findNodes(tree, n => n.type === 'button' && n.props?.children === '素材库')
+  assert.ok(refButtons.length >= 1)
+  refButtons[0].props.onClick()
+  tree = render()
+  await flush()
+
+  // 第一次建连应失败并进入自动重试状态
+  assert.equal(attempts, 1)
+  assert.equal(scheduled.length, 1)
+  assert.equal(scheduled[0].delay, 2000)
+
+  tree = render()
+  const warns = findNodes(tree, n => n.props?.className === 'ink-chat-warn')
+  assert.equal(warns.length, 1)
+  const warnChildren = warns[0].props.children
+  assert.ok(String(warnChildren[0]).includes('网关重连中，稍后自动重试'))
+  const retryBtns = findNodes(warns[0], n => n.type === 'button' && n.props?.children === '重试')
+  assert.equal(retryBtns.length, 1)
+
+  // 执行自动重试回调，第二次建连成功并清除错误
+  scheduled[0].fn()
+  await flush()
+  assert.equal(attempts, 2)
+  tree = render()
+  assert.equal(findNodes(tree, n => n.props?.className === 'ink-chat-warn').length, 0)
+
+  // 手动点击「重试」按钮会触发重新建连（模拟再次出现错误后点击重试）
+  attempts = 0
+  const retryTrigger = () => {
+    // 切换回项目再切回素材库触发一次失败，然后点重试按钮
+    const projBtns = findNodes(tree, n => n.type === 'button' && n.props?.children === '项目')
+    if (projBtns[0]) projBtns[0].props.onClick()
+    tree = render()
+    const rb = findNodes(tree, n => n.type === 'button' && n.props?.children === '素材库')
+    if (rb[0]) rb[0].props.onClick()
+    tree = render()
+  }
+  retryTrigger()
+  await flush()
+  assert.equal(attempts, 1)
+  tree = render()
+  const manualBtn = findNodes(tree, n => n.type === 'button' && n.props?.children === '重试')[0]
+  assert.ok(manualBtn)
+  const prevTimer = scheduled[scheduled.length - 1]
+  manualBtn.props.onClick()
+  tree = render()
+  assert.equal(prevTimer.cleared, true)
+  await flush()
+  assert.equal(attempts, 2)
+  tree = render()
+  assert.equal(findNodes(tree, n => n.props?.className === 'ink-chat-warn').length, 0)
+
+  // 清理残留定时器回调
+  for (const fn of cleanups) {
+    if (fn) fn()
+  }
+  assert.equal(rerender, true)
+})
